@@ -6,7 +6,7 @@
  * @param {Object} data - Income data with years and tax breakdown arrays
  * @param {Object} classified - Classified color scheme
  * @param {Array<number|null>} effectiveRates - Effective tax rate per year (0-100), null if no income
- * @param {Object|null} projectedTax - { year, total, rate } from budget config
+ * @param {Object|Array|null} projectedTax - { year, total, rate } (or an array of them) from budget config
  */
 function createTaxesChart(canvasId, data, classified, effectiveRates = [], projectedTax = null) {
     const ctx = document.getElementById(canvasId);
@@ -30,17 +30,16 @@ function createTaxesChart(canvasId, data, classified, effectiveRates = [], proje
         { label: 'medicare',           key: 'medicare' }
     ];
 
-    // Add projected year to labels/data if not already present
-    const labels = projectedTax && !data.years.includes(projectedTax.year)
-        ? [...data.years, projectedTax.year]
-        : [...data.years];
-    const projectedIdx = projectedTax ? labels.indexOf(projectedTax.year) : -1;
+    // Projected years not yet in the data are appended to the axis
+    const projections = (Array.isArray(projectedTax) ? projectedTax : projectedTax ? [projectedTax] : [])
+        .filter(p => !data.years.includes(p.year))
+        .sort((x, y) => x.year.localeCompare(y.year));
+    const labels = [...data.years, ...projections.map(p => p.year)];
+    const projAt = (idx) => projections.find(p => labels.indexOf(p.year) === idx);
 
     const datasets = taxDatasets.map((ds, i) => ({
         label: ds.label,
-        data: projectedTax && !data.years.includes(projectedTax.year)
-            ? [...data[ds.key], 0]
-            : data[ds.key],
+        data: [...data[ds.key], ...projections.map(() => 0)],
         backgroundColor: chartColors[i % chartColors.length],
         borderWidth: 0,
         stack: 'taxes'
@@ -52,22 +51,21 @@ function createTaxesChart(canvasId, data, classified, effectiveRates = [], proje
         afterDatasetsDraw(chart) {
             const { ctx: c, scales } = chart;
 
-            // Dashed box for projected year
-            if (projectedIdx >= 0 && projectedTax) {
-                const meta = chart.getDatasetMeta(0);
-                const bar = meta.data[projectedIdx];
-                if (bar) {
-                    const halfW = bar.width / 2;
-                    const top = scales.y.getPixelForValue(projectedTax.total);
-                    const bottom = scales.y.getPixelForValue(0);
-                    c.save();
-                    c.strokeStyle = classified.chart1;
-                    c.lineWidth = 1.5;
-                    c.setLineDash([5, 4]);
-                    c.strokeRect(bar.x - halfW, top, bar.width, bottom - top);
-                    c.restore();
-                }
-            }
+            // Dashed box for each projected year
+            const meta = chart.getDatasetMeta(0);
+            projections.forEach(proj => {
+                const bar = meta.data[labels.indexOf(proj.year)];
+                if (!bar) return;
+                const halfW = bar.width / 2;
+                const top = scales.y.getPixelForValue(proj.total);
+                const bottom = scales.y.getPixelForValue(0);
+                c.save();
+                c.strokeStyle = classified.chart1;
+                c.lineWidth = 1.5;
+                c.setLineDash([5, 4]);
+                c.strokeRect(bar.x - halfW, top, bar.width, bottom - top);
+                c.restore();
+            });
 
             // Effective rate labels above each bar
             c.save();
@@ -76,16 +74,13 @@ function createTaxesChart(canvasId, data, classified, effectiveRates = [], proje
             c.textAlign = 'center';
 
             labels.forEach((_, colIdx) => {
-                const rate = colIdx === projectedIdx
-                    ? Math.round(projectedTax.rate * 100)
-                    : effectiveRates[colIdx];
+                const proj = projAt(colIdx);
+                const rate = proj ? Math.round(proj.rate * 100) : effectiveRates[colIdx];
                 if (rate === null || rate === undefined) return;
 
-                let total = colIdx === projectedIdx
-                    ? projectedTax.total
-                    : 0;
+                let total = proj ? proj.total : 0;
 
-                if (colIdx !== projectedIdx) {
+                if (!proj) {
                     chart.data.datasets.forEach((ds, dsIdx) => {
                         if (!chart.getDatasetMeta(dsIdx).hidden) {
                             total += ds.data[colIdx] || 0;
@@ -131,17 +126,18 @@ function createTaxesChart(canvasId, data, classified, effectiveRates = [], proje
                     padding: 12,
                     callbacks: {
                         label: function(context) {
-                            if (context.dataIndex === projectedIdx) {
+                            const proj = projAt(context.dataIndex);
+                            if (proj) {
                                 // Only show on the first dataset to avoid repeats
                                 if (context.datasetIndex !== 0) return null;
-                                return `projected: $${fmtK(projectedTax.total, 1)}k (${Math.round(projectedTax.rate * 100)}%)`;
+                                return `projected: $${fmtK(proj.total, 1)}k (${Math.round(proj.rate * 100)}%)`;
                             }
                             const value = context.parsed.y;
                             if (!value) return null;
                             return `${context.dataset.label}: $${fmtK(value, 1)}k`;
                         },
                         footer: function(items) {
-                            if (items[0]?.dataIndex === projectedIdx) return '';
+                            if (projAt(items[0]?.dataIndex)) return '';
                             const total = items.reduce((sum, item) => sum + item.parsed.y, 0);
                             return `total: $${fmtK(total, 1)}k`;
                         }
@@ -164,7 +160,7 @@ function createTaxesChart(canvasId, data, classified, effectiveRates = [], proje
                             (data.federalTax[i] || 0) + (data.stateTax[i] || 0) +
                             (data.socialSecurity[i] || 0) + (data.medicare[i] || 0)
                         ), 0);
-                        const projMax = projectedTax ? projectedTax.total : 0;
+                        const projMax = Math.max(0, ...projections.map(p => p.total));
                         return Math.max(historicMax, projMax) * 1.05;
                     })(),
                     ticks: {

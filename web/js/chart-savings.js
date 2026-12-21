@@ -6,7 +6,7 @@
  * @param {{ years: string[], datasets: Array<{category: string, data: number[]}> }} data
  * @param {Object} classified - Classified color scheme
  * @param {Array<number|null>} savingsRates - Savings rate per year (0-100), null if no income data
- * @param {Object|null} projectedSavings - { year, by_category, total } from budget config
+ * @param {Object|Array|null} projectedSavings - { year, by_category, total } (or an array of them) from budget config
  */
 function createSavingsChart(canvasId, data, classified, savingsRates = [], projectedSavings = null) {
     const ctx = document.getElementById(canvasId);
@@ -23,30 +23,31 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
         classified.chart5
     ];
 
-    const projectedIdx = projectedSavings
-        ? data.years.indexOf(projectedSavings.year)
-        : -1;
+    // Projected years (budget config). Accepts a single object or an array; each year is
+    // indexed into data.years, and years not on the axis are ignored.
+    const projections = (Array.isArray(projectedSavings) ? projectedSavings : projectedSavings ? [projectedSavings] : [])
+        .map(p => ({ ...p, idx: data.years.indexOf(p.year) }))
+        .filter(p => p.idx >= 0);
+    const projAt = (idx) => projections.find(p => p.idx === idx);
 
-    // In the projected (budget) year, saved-so-far comes from the budget config's `value`
+    // In a projected (budget) year, saved-so-far comes from the budget config's `value`
     // (savings.csv usually has nothing for that year yet). Use whichever is larger.
     // A category over its goal is split into the goal portion plus an "over" segment
     // stacked directly above it, so it reads as target + extra.
-    const budgetEntry = (category) => projectedSavings?.by_category[category];
-    const goalOf = (category) => {
-        const e = budgetEntry(category);
+    const budgetEntry = (category, proj) => proj?.by_category[category];
+    const goalOf = (category, proj) => {
+        const e = budgetEntry(category, proj);
         return e?.goal ?? (typeof e === 'number' ? e : 0);
     };
-    const actualOf = (category, csvValue) => {
-        const e = budgetEntry(category);
+    const actualOf = (category, proj, csvValue) => {
+        const e = budgetEntry(category, proj);
         return Math.max(csvValue || 0, (e && typeof e === 'object' ? e.value : 0) || 0);
     };
 
     const allCategories = [
         ...data.datasets.map(ds => ds.category),
-        ...(projectedSavings ? Object.keys(projectedSavings.by_category) : []).filter(
-            cat => !data.datasets.some(ds => ds.category === cat)
-        )
-    ];
+        ...projections.flatMap(p => Object.keys(p.by_category))
+    ].filter((cat, i, arr) => arr.indexOf(cat) === i);
 
     const datasets = allCategories.flatMap((category, i) => {
         const color = chartColors[i % chartColors.length];
@@ -59,17 +60,29 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
             borderWidth: 0,
             stack: 'savings'
         };
-        if (!projectedSavings || projectedIdx < 0) return [base];
+        if (projections.length === 0) return [base];
 
-        const planned = goalOf(category);
-        const actual = actualOf(category, values[projectedIdx]);
-        if (!ds && actual <= 0) return []; // budget-only category with nothing saved yet: planned bar only
-        base.data = values.map((v, yi) => yi !== projectedIdx ? v : (planned > 0 ? Math.min(actual, planned) : actual));
-        if (!(planned > 0) || actual <= planned) return [base];
+        const overData = data.years.map(() => null);
+        let hasOver = false;
+        let anySaved = !!ds;
+        base.data = values.map((v, yi) => {
+            const proj = projAt(yi);
+            if (!proj) return v;
+            const planned = goalOf(category, proj);
+            const actual = actualOf(category, proj, v);
+            if (actual > 0) anySaved = true;
+            if (planned > 0 && actual > planned) {
+                overData[yi] = actual - planned;
+                hasOver = true;
+            }
+            return planned > 0 ? Math.min(actual, planned) : actual;
+        });
+        if (!anySaved) return []; // budget-only category with nothing saved yet: planned bar only
+        if (!hasOver) return [base];
 
         return [base, {
             label: category + ' (over)',
-            data: data.years.map((_, yi) => yi === projectedIdx ? actual - planned : null),
+            data: overData,
             backgroundColor: classified.accentAlt,
             borderWidth: 0,
             stack: 'savings'
@@ -88,17 +101,20 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
     }
 
     // Projected dashed bars: one dataset per category showing the remaining planned amount
-    if (projectedSavings && projectedIdx >= 0) {
+    if (projections.length > 0) {
         allCategories.forEach((category, i) => {
-            const planned = goalOf(category);
             const actualDs = data.datasets.find(ds => ds.category === category);
-            const actual = actualOf(category, actualDs ? actualDs.data[projectedIdx] : 0);
-            const remaining = Math.max(0, planned - actual);
-            if (remaining <= 0) return;
+            const projData = data.years.map((_, yi) => {
+                const proj = projAt(yi);
+                if (!proj) return null;
+                const planned = goalOf(category, proj);
+                const actual = actualOf(category, proj, actualDs ? actualDs.data[yi] : 0);
+                const remaining = Math.max(0, planned - actual);
+                return remaining > 0 ? remaining : null;
+            });
+            if (!projData.some(v => v !== null)) return;
 
             const color = chartColors[i % chartColors.length];
-            const projData = data.years.map((_, yi) => yi === projectedIdx ? remaining : null);
-
             datasets.push({
                 label: category + ' (planned)',
                 data: projData,
@@ -166,7 +182,8 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
     function tooltipLine(context) {
         const label = context.dataset.label;
         const value = context.parsed.y;
-        const isProjectedCol = projectedSavings && context.dataIndex === projectedIdx;
+        const proj = projAt(context.dataIndex);
+        const isProjectedCol = !!proj;
         if (!isProjectedCol || label === 'withdrawals') {
             return value ? { text: label, value } : null;
         }
@@ -177,9 +194,9 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
             const category = label.replace(' (planned)', '');
             // The solid dataset already reports the planned amount if the category has one
             const hasSolid = context.chart.data.datasets.some(d => d.label === category);
-            return hasSolid ? null : { text: category + ' planned', value: goalOf(category) };
+            return hasSolid ? null : { text: category + ' planned', value: goalOf(category, proj) };
         }
-        const planned = goalOf(label);
+        const planned = goalOf(label, proj);
         if (planned > 0) return { text: label + ' planned', value: planned };
         return value ? { text: label, value } : null;
     }
