@@ -41,8 +41,8 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
             flow: income[k], _color: incomeSourceColors[label]
         }));
 
-    const savingsTotal  = savings?.totalGoal ?? savings?.total ?? 0;
-    const spendingTotal = spending?.total || 0;
+    const savingsTotal  = savings?.totalPlanned ?? savings?.totalGoal ?? savings?.total ?? 0;
+    const spendingTotal = spending?.planned ?? spending?.total ?? 0;
     const taxesTotal    = taxes?.total    || 0;
     const unaccounted   = income.total - savingsTotal - spendingTotal - taxesTotal;
     const isOverrun     = unaccounted < 0;
@@ -60,7 +60,7 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
             _color: classified.accent
         });
         Object.entries(savings.by_category).forEach(([cat, val], i) => {
-            const flow = val?.goal ?? val;
+            const flow = val?.planned ?? val?.goal ?? val;
             if (!(flow > 0)) return;
             flows.push({ from: 'savings', to: cat, flow, _color: chartColors[i % 5] });
         });
@@ -82,16 +82,18 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
             _color: classified.chartWarn
         });
         Object.entries(spending.sections).forEach(([sectionName, section], si) => {
-            if (section.total <= 0) return;
+            const sectionTotal = section.planned ?? section.total;
+            if (sectionTotal <= 0) return;
             flows.push({
                 from: 'spending', to: sectionName,
-                flow: section.total, _color: classified.chartWarn
+                flow: sectionTotal, _color: classified.chartWarn
             });
             Object.entries(section.items).forEach(([label, item], ii) => {
-                if (item.budget <= 0) return;
+                const itemFlow = item.planned ?? item.budget;
+                if (itemFlow <= 0) return;
                 flows.push({
                     from: sectionName, to: label,
-                    flow: item.budget, _color: chartColors[(si * 3 + ii) % 5]
+                    flow: itemFlow, _color: chartColors[(si * 3 + ii) % 5]
                 });
             });
         });
