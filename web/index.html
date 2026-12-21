@@ -887,6 +887,31 @@
                 </p>
             </div>
 
+            <!-- Year Switcher -->
+            <div class="w-full max-w-6xl flex justify-end mb-8" x-show="!hasError && availableYears.length > 1" x-cloak>
+                <nav class="flex items-center gap-1 text-sm font-light tracking-wider" aria-label="select year">
+                    <template x-for="page in yearPages" :key="page.key">
+                        <div class="flex items-center">
+                            <template x-if="page.ellipsis">
+                                <span class="px-1 select-none tracking-widest leading-none"
+                                      aria-hidden="true"
+                                      :style="`color: ${theme.classified.textSubtle}; opacity: 0.6;`">···</span>
+                            </template>
+                            <template x-if="!page.ellipsis">
+                                <button type="button" @click="setYear(page.year)"
+                                        x-text="page.year"
+                                        :aria-current="page.year === selectedYear ? 'true' : null"
+                                        class="px-2 py-0.5 rounded transition-opacity hover:opacity-100"
+                                        :style="page.year === selectedYear
+                                            ? `color: ${theme.classified.background}; background: ${theme.classified.accent}; border: 1px solid ${theme.classified.accent};`
+                                            : `color: ${theme.classified.textSubtle}; border: 1px solid ${theme.classified.backgroundAlt}; opacity: 0.8;`">
+                                </button>
+                            </template>
+                        </div>
+                    </template>
+                </nav>
+            </div>
+
             <!-- Charts Section -->
             <div class="w-full max-w-6xl">
                 <!-- Net Worth Chart Container -->
@@ -953,7 +978,7 @@
                 </div>
 
                 <!-- Budget Section -->
-                <div id="budget-section" x-show="!hasError && budgetData" class="w-full mt-16">
+                <div id="budget-section" x-show="!hasError && budgetYear" class="w-full mt-16">
                     <div class="mb-4">
                         <h2 class="text-4xl font-light mb-1"
                             :style="`color: ${theme ? theme.classified.text : textColor};`">
@@ -961,7 +986,7 @@
                         </h2>
                         <p class="text-xl font-light"
                            :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
-                           x-text="budgetData ? (() => { const yr = (Object.keys(budgetData).filter(y => !(incomeData?.years||[]).includes(y)).sort()[0]) || Object.keys(budgetData).sort().pop(); return budgetData[yr]?.income ? 'cashflow ($' + fmtK(budgetData[yr].income.total, 1) + 'k gross)' : 'cashflow'; })() : ''"></p>
+                           x-text="budgetData ? (() => { const yr = budgetYear; return budgetData[yr]?.income ? 'cashflow ($' + fmtK(budgetData[yr].income.total, 1) + 'k gross)' : 'cashflow'; })() : ''"></p>
                     </div>
                     <div style="position: relative; height: 550px; width: 100%;">
                         <canvas id="budgetIncomeSankeyChart"></canvas>
@@ -970,7 +995,7 @@
                         <div style="flex:1; min-width:0;">
                             <p class="text-xl font-light mb-2"
                                :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
-                               x-text="budgetData ? (() => { const yr = (Object.keys(budgetData).filter(y => !(incomeData?.years||[]).includes(y)).sort()[0]) || Object.keys(budgetData).sort().pop(); const cats = Object.values(budgetData[yr]?.savings?.by_category || {}); const actual = cats.reduce((s,c) => s+(c.value||0),0); const goal = cats.reduce((s,c) => s+(c.goal||0),0); return `savings goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'savings goals'">savings goals</p>
+                               x-text="budgetData ? (() => { const yr = budgetYear; const cats = Object.values(budgetData[yr]?.savings?.by_category || {}); const actual = cats.reduce((s,c) => s+(c.value||0),0); const goal = cats.reduce((s,c) => s+(c.goal||0),0); return `savings goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'savings goals'">savings goals</p>
                             <div style="position:relative; height:300px;">
                                 <canvas id="budgetSavingsProgressChart"></canvas>
                             </div>
@@ -978,7 +1003,7 @@
                         <div style="flex:1; min-width:0;">
                             <p class="text-xl font-light mb-2"
                                :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
-                               x-text="budgetData ? (() => { const yr = (Object.keys(budgetData).filter(y => !(incomeData?.years||[]).includes(y)).sort()[0]) || Object.keys(budgetData).sort().pop(); const items = Object.values(budgetData[yr]?.spending?.sections?.discretionary?.items || {}); const actual = items.reduce((s,i) => s+(i.spent||0),0); const goal = items.reduce((s,i) => s+(i.budget||0),0); return `discretionary spending goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'discretionary spending goals'">discretionary spending goals</p>
+                               x-text="budgetData ? (() => { const yr = budgetYear; const items = Object.values(budgetData[yr]?.spending?.sections?.discretionary?.items || {}); const actual = items.reduce((s,i) => s+(i.spent||0),0); const goal = items.reduce((s,i) => s+(i.budget||0),0); return `discretionary spending goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'discretionary spending goals'">discretionary spending goals</p>
                             <div style="position:relative; height:300px;">
                                 <canvas id="budgetSpendingProgressChart"></canvas>
                             </div>
@@ -987,7 +1012,7 @@
                     <div class="mt-8">
                         <p class="text-xl font-light mb-2"
                            :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
-                           x-text="budgetData ? (() => { const yr = (Object.keys(budgetData).filter(y => !(incomeData?.years||[]).includes(y)).sort()[0]) || Object.keys(budgetData).sort().pop(); const goal = budgetData[yr]?.spending?.sections?.baseline?.total || 0; const actual = (budgetData[yr]?.creditYTD||0) + (budgetData[yr]?.cashSpendingYTD||0) - Object.values(budgetData[yr]?.spending?.sections?.discretionary?.items||{}).reduce((s,i)=>s+(i.spent||0),0); return `baseline spending goal ($${fmtK(Math.round(actual),0)}k / $${fmtK(goal,0)}k)`; })() : 'baseline spending goal'">baseline spending goal</p>
+                           x-text="budgetData ? (() => { const yr = budgetYear; const goal = budgetData[yr]?.spending?.sections?.baseline?.total || 0; const actual = (budgetData[yr]?.creditYTD||0) + (budgetData[yr]?.cashSpendingYTD||0) - Object.values(budgetData[yr]?.spending?.sections?.discretionary?.items||{}).reduce((s,i)=>s+(i.spent||0),0); return `baseline spending goal ($${fmtK(Math.round(actual),0)}k / $${fmtK(goal,0)}k)`; })() : 'baseline spending goal'">baseline spending goal</p>
                         <div style="position:relative; height:110px;">
                             <canvas id="budgetBaselineChart"></canvas>
                         </div>

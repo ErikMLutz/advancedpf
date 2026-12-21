@@ -20,13 +20,26 @@ function groupBy(array, keyFn) {
 }
 
 /**
+ * Helper: "today" as seen by the dashboard. For the current (or a future) year this is the
+ * real date; for a past year selected in the year switcher it is Dec 31 of that year, so every
+ * "current month" computation shows the dashboard as it stood at the end of that year.
+ * @returns {Date}
+ */
+function getReferenceDate() {
+    const now = new Date();
+    const y = window.viewYear;
+    if (y && y < now.getFullYear()) return new Date(y, 11, 31);
+    return now;
+}
+
+/**
  * Helper: Create skeleton of months
  * @param {number} months - Number of months to generate
  * @returns {Array<string>} Array of month strings in YYYY-MM format
  */
 function createMonthSkeleton(months) {
     const result = [];
-    const today = new Date();
+    const today = getReferenceDate();
 
     for (let i = 0; i < months; i++) {
         const date = new Date(today.getFullYear(), today.getMonth() - i, 1);
@@ -60,7 +73,7 @@ function isPrimaryResidence(meta, monthStr) {
     const until = meta.primary_residence_until;
     if (!since && !until) return false;
 
-    const month = monthStr || formatMonth(new Date());
+    const month = monthStr || formatMonth(getReferenceDate());
     const sinceMonth = since ? since.substring(0, 7) : null;
     const untilMonth = until ? until.substring(0, 7) : null;
 
@@ -84,7 +97,7 @@ function isInvestmentProperty(meta, monthStr) {
     const until = meta.investment_until;
     if (!since && !until) return false;
 
-    const month = monthStr || formatMonth(new Date());
+    const month = monthStr || formatMonth(getReferenceDate());
     const sinceMonth = since ? since.substring(0, 7) : null;
     const untilMonth = until ? until.substring(0, 7) : null;
 
@@ -208,7 +221,7 @@ class SnapshotData {
      * @returns {Array} Array of {account, value} objects
      */
     valueByAccount() {
-        const today = new Date();
+        const today = getReferenceDate();
         const currentMonth = formatMonth(today);
 
         // Group by month and account
@@ -345,7 +358,7 @@ class EventData {
      * @returns {Array} Array of {account, value} objects
      */
     valueByAccount() {
-        const today = new Date();
+        const today = getReferenceDate();
         const currentMonth = formatMonth(today);
 
         // Filter to current month and group by account
@@ -455,17 +468,21 @@ function categorizeAccount(account) {
  * @param {Array} manifest - Loaded manifest rows
  * @returns {{ total: number, by_category: Object }}
  */
-function computeBudgetSavings(savingsEntries) {
+function computeBudgetSavings(savingsEntries, isPast = false) {
     const byCategory = {};
     let total = 0;
     let totalGoal = 0;
+    let totalPlanned = 0;
 
     for (const entry of savingsEntries) {
         const path = (entry.account || '').trim();
         const value = entry.value || 0;
         const goal  = entry.goal  || 0;
-        total     += value;
-        totalGoal += goal;
+        // planned: past years are settled (= actual); otherwise overruns count but unmet goals hold
+        const planned = isPast ? value : Math.max(goal, value);
+        total        += value;
+        totalGoal    += goal;
+        totalPlanned += planned;
 
         const parts = path.toLowerCase().replace(/^\//, '').split('/');
         const hasRoth = parts.includes('roth');
@@ -475,12 +492,13 @@ function computeBudgetSavings(savingsEntries) {
         else if (parts.includes('ira'))  category = hasRoth ? 'roth ira' : 'ira';
         else                             category = 'taxable';
 
-        if (!byCategory[category]) byCategory[category] = { goal: 0, value: 0 };
-        byCategory[category].value += value;
-        byCategory[category].goal  += goal;
+        if (!byCategory[category]) byCategory[category] = { goal: 0, value: 0, planned: 0 };
+        byCategory[category].value   += value;
+        byCategory[category].goal    += goal;
+        byCategory[category].planned += planned;
     }
 
-    return { total, totalGoal, by_category: byCategory };
+    return { total, totalGoal, totalPlanned, by_category: byCategory };
 }
 
 /**
@@ -504,25 +522,30 @@ function computeBudgetTaxes(taxesData, grossIncome) {
  * @returns {{ total: number, sections: Object }}
  *   sections: { <name>: { total, spent, items: { <label>: { budget, spent } } } }
  */
-function computeBudgetSpending(spendingData) {
+function computeBudgetSpending(spendingData, isPast = false) {
     let total = 0;
+    let planned = 0;
     const sections = {};
 
     for (const [sectionName, raw] of Object.entries(spendingData || {})) {
         let sectionTotal = 0;
         let sectionSpent = 0;
+        let sectionPlanned = 0;
         const items = {};
 
         if (typeof raw === 'number') {
             // Scalar form: baseline: 90000 — single budget, no line items
             sectionTotal = raw;
+            sectionPlanned = raw;
         } else if (Array.isArray(raw)) {
             // Array form: [{ name, budget, value? }]
             for (const entry of raw) {
                 const label  = entry.name || '';
                 const budget = entry.budget || 0;
                 const spent  = entry.value || 0;
-                items[label] = { budget, spent };
+                const itemPlanned = isPast ? spent : Math.max(budget, spent);
+                items[label] = { budget, spent, planned: itemPlanned };
+                sectionPlanned += itemPlanned;
                 sectionTotal += budget;
                 sectionSpent += spent;
             }
@@ -530,17 +553,35 @@ function computeBudgetSpending(spendingData) {
             // Flat dict form (legacy): { key: value } — fully committed
             for (const [key, value] of Object.entries(raw || {})) {
                 const label = key.replace(/_/g, ' ');
-                items[label] = { budget: value, spent: value };
+                items[label] = { budget: value, spent: value, planned: value };
+                sectionPlanned += value;
                 sectionTotal += value;
                 sectionSpent += value;
             }
         }
 
-        sections[sectionName] = { total: sectionTotal, spent: sectionSpent, items };
+        sections[sectionName] = { total: sectionTotal, spent: sectionSpent, planned: sectionPlanned, items };
         total += sectionTotal;
+        planned += sectionPlanned;
     }
 
-    return { total, sections };
+    return { total, planned, sections };
+}
+
+/**
+ * Fold actual baseline spending (credit + cash − discretionary) into a computeBudgetSpending result.
+ * Past years: planned = actual. Otherwise: planned = max(budget, actual).
+ * @param {{ total: number, planned: number, sections: Object }} spending - mutated in place
+ * @param {number} baselineActual
+ * @param {boolean} isPast
+ */
+function applyBaselineActual(spending, baselineActual, isPast) {
+    const section = spending?.sections?.baseline;
+    // With line items the sankey needs children to sum to the section, so leave those alone
+    if (!section || !(section.total > 0) || Object.keys(section.items).length > 0) return;
+    const newPlanned = isPast ? Math.max(0, baselineActual) : Math.max(section.total, baselineActual);
+    spending.planned += newPlanned - section.planned;
+    section.planned = newPlanned;
 }
 
 /**

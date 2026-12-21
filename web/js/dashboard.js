@@ -4,6 +4,16 @@ document.addEventListener('alpine:init', () => {
         // before the async initThemes() call in init() has resolved.
         const DEFAULT_SCHEME = 'pacificMist_dark';
         const _initial = getTheme(DEFAULT_SCHEME);
+        // Cache of parsed/fetched inputs so switching years doesn't re-download and re-parse everything.
+        // (Plain closure object — deliberately not reactive.)
+        const cache = {};
+        const cached = async (key, load) => (key in cache ? cache[key] : (cache[key] = await load()));
+        const cachedJson = (url, fallback = null) => cached(url, async () => {
+            const resp = await fetch(url);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            return resp.json();
+        }).catch(e => { delete cache[url]; throw e; });
+
         return {
         currentScheme: DEFAULT_SCHEME,
         backgroundColor: _initial.classified.background,
@@ -44,6 +54,8 @@ document.addEventListener('alpine:init', () => {
         budgetData: null,
         cashSpendingData: null,
         rawData: null,
+        selectedYear: String(new Date().getFullYear()),
+        availableYears: [],
         dataLoadError: null,
         allThemes: {},
         themeMapping: {},
@@ -56,6 +68,68 @@ document.addEventListener('alpine:init', () => {
 
         get hasError() {
             return this.dataLoadError !== null && this.dataLoadError !== undefined && this.dataLoadError !== '';
+        },
+
+        // Page-selector style window: up to 2 years either side of the selected year,
+        // with '…' markers when more years exist beyond the window.
+        get yearPages() {
+            const years = this.availableYears;
+            const idx = years.indexOf(this.selectedYear);
+            if (idx === -1) return [];
+            const lo = Math.max(0, idx - 2), hi = Math.min(years.length - 1, idx + 2);
+            const pages = [];
+            if (lo > 0) pages.push({ ellipsis: true, key: 'l' });
+            for (let i = lo; i <= hi; i++) pages.push({ year: years[i], key: years[i] });
+            if (hi < years.length - 1) pages.push({ ellipsis: true, key: 'r' });
+            return pages;
+        },
+
+        // The year shown in the budget section; null when that year has no budget data.
+        get budgetYear() {
+            return this.budgetData?.[this.selectedYear] ? this.selectedYear : null;
+        },
+
+        // Budget years not yet settled in income.csv, ascending — drawn as projections on the
+        // year-axis charts regardless of which year is being viewed.
+        projectedYears() {
+            if (!this.budgetData) return [];
+            const incomeYears = this.incomeData?.years || [];
+            return Object.keys(this.budgetData).filter(y => !incomeYears.includes(y)).sort();
+        },
+
+        // Overlay a centered "no data" label on a chart's container (created on demand,
+        // toggled by `empty`). The container must be position:relative, as the budget ones are.
+        setNoData(canvasId, empty) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas?.parentElement) return;
+            const id = `${canvasId}-nodata`;
+            let el = document.getElementById(id);
+            if (!el) {
+                el = document.createElement('div');
+                el.id = id;
+                el.textContent = 'no data';
+                el.className = 'font-light';
+                el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+                canvas.parentElement.appendChild(el);
+            }
+            el.style.color = this.theme.classified.textSubtle;
+            el.style.display = empty ? 'flex' : 'none';
+        },
+
+        async setYear(year) {
+            if (!year || year === this.selectedYear) return;
+            // Update the button and show the loading screen immediately, then yield two
+            // frames so the browser paints both before the heavy reload blocks the thread.
+            this.selectedYear = year;
+            window.viewYear = parseInt(year);
+            this.loadingProgress = 0;
+            this.loading = true;
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            await this.loadData();
+            await this.$nextTick(); // let x-show reveal/hide sections before charts size themselves
+            this.renderCharts();
+            this.loadingProgress = 100;
+            this.loading = false;
         },
 
         async init() {
@@ -110,7 +184,7 @@ document.addEventListener('alpine:init', () => {
         async loadData() {
             try {
                 // Load all CSV files
-                const rawData = await loadAllData();
+                const rawData = await cached('rawData', loadAllData);
                 this.rawData = rawData;
 
                 // Create data source objects (matching main.py structure)
@@ -269,9 +343,7 @@ document.addEventListener('alpine:init', () => {
 
                 // S&P 500 monthly YoY data (pre-generated by scripts/fetch-index-returns.py)
                 try {
-                    const resp = await fetch('data/sp500_returns.json');
-                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                    this.indexReturnsData = await resp.json();
+                    this.indexReturnsData = await cachedJson('data/sp500_returns.json');
                 } catch (e) {
                     console.warn('Could not load S&P 500 index data:', e);
                     this.indexReturnsData = null;
@@ -288,9 +360,7 @@ document.addEventListener('alpine:init', () => {
 
                 // Position info (pre-generated by scripts/fetch-position-info.py)
                 try {
-                    const resp = await fetch('data/position_info.json');
-                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                    this.positionInfoData = await resp.json();
+                    this.positionInfoData = await cachedJson('data/position_info.json');
                 } catch (e) {
                     console.warn('Could not load position info data:', e);
                     this.positionInfoData = null;
@@ -298,12 +368,10 @@ document.addEventListener('alpine:init', () => {
 
                 // Position holdings + sectors (pre-generated by scripts/fetch-position-holdings.py)
                 try {
-                    const [hResp, sResp] = await Promise.all([
-                        fetch('data/position_holdings.json'),
-                        fetch('data/position_sectors.json'),
+                    [this.positionHoldingsData, this.positionSectorsData] = await Promise.all([
+                        cachedJson('data/position_holdings.json').catch(() => null),
+                        cachedJson('data/position_sectors.json').catch(() => null),
                     ]);
-                    this.positionHoldingsData = hResp.ok ? await hResp.json() : null;
-                    this.positionSectorsData = sResp.ok ? await sResp.json() : null;
                 } catch (e) {
                     console.warn('Could not load position holdings/sectors data:', e);
                     this.positionHoldingsData = null;
@@ -324,17 +392,19 @@ document.addEventListener('alpine:init', () => {
 
                 // Budget: load yaml config (savings etc.) + pre-computed json (stock-price-dependent income)
                 try {
-                    const [configResp, dataResp] = await Promise.allSettled([
-                        fetch(`${CONFIG.dataPaths.budgetConfig}?t=${Date.now()}`),
-                        fetch(`${CONFIG.dataPaths.budgetData}?t=${Date.now()}`)
+                    const [configRes, dataRes] = await Promise.allSettled([
+                        cached('budgetConfig', async () => {
+                            const r = await fetch(`${CONFIG.dataPaths.budgetConfig}?t=${Date.now()}`);
+                            return r.ok ? jsyaml.load(await r.text()) : null;
+                        }),
+                        cached('budgetJson', async () => {
+                            const r = await fetch(`${CONFIG.dataPaths.budgetData}?t=${Date.now()}`);
+                            return r.ok ? r.json() : null;
+                        })
                     ]);
 
-                    const budgetConfig = (configResp.status === 'fulfilled' && configResp.value.ok)
-                        ? jsyaml.load(await configResp.value.text())
-                        : null;
-                    const budgetJson = (dataResp.status === 'fulfilled' && dataResp.value.ok)
-                        ? await dataResp.value.json()
-                        : null;
+                    const budgetConfig = configRes.status === 'fulfilled' ? configRes.value : null;
+                    const budgetJson = dataRes.status === 'fulfilled' ? dataRes.value : null;
 
                     if (budgetConfig || budgetJson) {
                         const allYears = new Set([
@@ -342,35 +412,50 @@ document.addEventListener('alpine:init', () => {
                             ...Object.keys((budgetConfig?.budgets) || {})
                         ]);
                         this.budgetData = {};
+                        const realYear = String(new Date().getFullYear());
+
+                        // Once a year's taxes are recorded in income.csv, use them instead of
+                        // the expected-rate estimate.
+                        const actualTaxes = (year) => {
+                            const i = this.incomeData.years.indexOf(year);
+                            if (i < 0) return null;
+                            const total = (this.incomeData.federalTax[i] || 0)
+                                + (this.incomeData.stateTax[i] || 0)
+                                + (this.incomeData.socialSecurity[i] || 0)
+                                + (this.incomeData.medicare[i] || 0);
+                            if (!(total > 0)) return null;
+                            const gross = this.incomeData.values[i] || budgetJson?.[year]?.income?.total || 0;
+                            return { total, rate: gross > 0 ? total / gross : 0 };
+                        };
                         for (const year of allYears) {
-                            const savingsEntries = budgetConfig?.budgets?.[year]?.savings;
+                            const cfg = budgetConfig?.budgets?.[year];
+                            // Past years are settled: planned = what actually happened.
+                            // Current/future years: planned = max(goal, actual), so overruns count
+                            // but goals that haven't been hit yet still hold their full amount.
+                            const isPast = year < realYear;
+
+                            // Actual credit + cash spending for this calendar year
+                            const creditYTD = rawData.credit
+                                .filter(r => String(r.date.getFullYear()) === year)
+                                .reduce((sum, r) => sum + Math.abs(r.value), 0);
+                            const cashSpendingYTD = computeCashSpendingYTD(rawData.cashSpending, year);
+
+                            const spending = computeBudgetSpending(cfg?.spending, isPast);
+                            const discSpent = Object.values(spending.sections.discretionary?.items || {})
+                                .reduce((sum, i) => sum + (i.spent || 0), 0);
+                            applyBaselineActual(spending, creditYTD + cashSpendingYTD - discSpent, isPast);
+
                             this.budgetData[year] = {
                                 income: budgetJson?.[year]?.income || null,
-                                savings: savingsEntries
-                                    ? computeBudgetSavings(savingsEntries)
-                                    : null,
-                                spending: computeBudgetSpending(budgetConfig?.budgets?.[year]?.spending),
-                                taxes: computeBudgetTaxes(
-                                    budgetConfig?.budgets?.[year]?.taxes,
+                                savings: cfg?.savings ? computeBudgetSavings(cfg.savings, isPast) : null,
+                                spending,
+                                taxes: actualTaxes(year) || computeBudgetTaxes(
+                                    cfg?.taxes,
                                     budgetJson?.[year]?.income?.total || 0
-                                )
+                                ),
+                                creditYTD,
+                                cashSpendingYTD
                             };
-
-                            // For projected years (not yet in incomeData), compute YTD actuals
-                            // needed by the baseline chart.
-                            if (!this.incomeData.years.includes(year)) {
-                                // Sum credit spending for this calendar year
-                                const creditMonthly = credit.valueByMonth(48);
-                                const creditYTD = creditMonthly
-                                    .filter(d => d.month.startsWith(year))
-                                    .reduce((sum, d) => sum + Math.abs(d.value), 0);
-
-                                // Sum cash spending for this calendar year
-                                const cashSpendingYTD = computeCashSpendingYTD(rawData.cashSpending, year);
-
-                                this.budgetData[year].creditYTD = creditYTD;
-                                this.budgetData[year].cashSpendingYTD = cashSpendingYTD;
-                            }
                         }
                     } else {
                         this.budgetData = null;
@@ -387,7 +472,7 @@ document.addEventListener('alpine:init', () => {
                     if (this.budgetData) {
                         Object.entries(this.budgetData).forEach(([year, data]) => {
                             if (data?.savings) {
-                                budgetSavingsByYear[year] = (data.savings.totalGoal || 0) - (data.savings.total || 0);
+                                budgetSavingsByYear[year] = (data.savings.totalPlanned ?? data.savings.totalGoal ?? 0) - (data.savings.total || 0);
                             }
                         });
                     }
@@ -395,6 +480,21 @@ document.addEventListener('alpine:init', () => {
                         nwMonths, nwValues, rawData.savings,
                         Object.keys(budgetSavingsByYear).length > 0 ? budgetSavingsByYear : null
                     );
+                }
+
+                // Years with data: net worth history, income, savings, and budgets
+                const yearSet = new Set([
+                    ...nwMonths.map(m => m.split('-')[0]),
+                    ...this.incomeData.years,
+                    ...this.savingsData.years,
+                    ...Object.keys(this.budgetData || {})
+                ]);
+                const realYear = String(new Date().getFullYear());
+                // Computed once (at the real current year) so it doesn't shrink when viewing a past year
+                if (this.availableYears.length === 0) {
+                    const years = new Set([...yearSet].filter(y => /^\d{4}$/.test(y)));
+                    years.add(realYear);
+                    this.availableYears = [...years].sort();
                 }
 
                 this.dataLoadError = null;
@@ -470,19 +570,13 @@ document.addEventListener('alpine:init', () => {
                         return Math.round(totalTax / income * 100);
                     });
 
-                    let projectedTax = null;
-                    if (this.budgetData) {
-                        const currentProjectedYear = Object.keys(this.budgetData)
-                            .filter(y => !this.incomeData.years.includes(y)).sort()[0];
-                        const yearData = this.budgetData[currentProjectedYear];
-                        if (currentProjectedYear && yearData?.taxes?.total) {
-                            projectedTax = {
-                                year: currentProjectedYear,
-                                total: yearData.taxes.total,
-                                rate: yearData.taxes.rate
-                            };
-                        }
-                    }
+                    const projectedTax = this.projectedYears()
+                        .filter(y => this.budgetData[y]?.taxes?.total)
+                        .map(y => ({
+                            year: y,
+                            total: this.budgetData[y].taxes.total,
+                            rate: this.budgetData[y].taxes.rate
+                        }));
 
                     createTaxesChart(
                         'taxesChart',
@@ -523,31 +617,30 @@ document.addEventListener('alpine:init', () => {
                         withdrawals: indices.map(({ i }) => this.savingsData.withdrawals[i])
                     };
 
-                    // Determine projected savings from budget config (first year not yet in income.csv)
-                    let projectedSavings = null;
-                    if (this.budgetData) {
-                        const currentProjectedYear = Object.keys(this.budgetData)
-                            .filter(y => !this.incomeData?.years.includes(y)).sort()[0];
-                        const yearData = this.budgetData[currentProjectedYear];
-                        if (currentProjectedYear && yearData?.savings) {
-                            projectedSavings = {
-                                year: currentProjectedYear,
+                    // Projected savings from budget config (every year not yet in income.csv)
+                    const projectedSavings = this.projectedYears()
+                        .filter(y => this.budgetData[y]?.savings)
+                        .map(y => {
+                            const yearData = this.budgetData[y];
+                            return {
+                                year: y,
                                 by_category: yearData.savings.by_category,
-                                total: yearData.savings.totalGoal,
+                                total: yearData.savings.totalPlanned ?? yearData.savings.totalGoal,
                                 projectedIncome: yearData.income?.total || null
                             };
-                            // Ensure projected year appears in filteredSavings (it may have no savings.csv data yet)
-                            if (!filteredSavings.years.includes(currentProjectedYear) && currentProjectedYear >= since) {
-                                filteredSavings = {
-                                    years: [...filteredSavings.years, currentProjectedYear],
-                                    datasets: filteredSavings.datasets.map(ds => ({
-                                        ...ds, data: [...ds.data, 0]
-                                    })),
-                                    withdrawals: [...filteredSavings.withdrawals, 0]
-                                };
-                            }
+                        });
+                    // Ensure projected years appear in filteredSavings (they may have no savings.csv data yet)
+                    projectedSavings.forEach(p => {
+                        if (!filteredSavings.years.includes(p.year) && p.year >= since) {
+                            filteredSavings = {
+                                years: [...filteredSavings.years, p.year],
+                                datasets: filteredSavings.datasets.map(ds => ({
+                                    ...ds, data: [...ds.data, 0]
+                                })),
+                                withdrawals: [...filteredSavings.withdrawals, 0]
+                            };
                         }
-                    }
+                    });
 
                     const incomeByYear = {};
                     if (this.incomeData) {
@@ -557,17 +650,18 @@ document.addEventListener('alpine:init', () => {
                     }
                     const savingsRates = filteredSavings.years.map((year, yearIdx) => {
                         // For the projected year use planned totals / projected income
-                        if (projectedSavings && year === projectedSavings.year) {
-                            if (!projectedSavings.projectedIncome || !projectedSavings.total) return null;
+                        const proj = projectedSavings.find(p => p.year === year);
+                        if (proj) {
+                            if (!proj.projectedIncome || !proj.total) return null;
                             // Target + any oversave: each category counts as max(goal, saved so far)
                             const csvByCategory = {};
                             filteredSavings.datasets.forEach(ds => { csvByCategory[ds.category] = ds.data[yearIdx] || 0; });
-                            const projectedTotal = Object.entries(projectedSavings.by_category).reduce((sum, [cat, e]) => {
+                            const projectedTotal = Object.entries(proj.by_category).reduce((sum, [cat, e]) => {
                                 const goal = e?.goal ?? (typeof e === 'number' ? e : 0);
                                 const saved = Math.max(csvByCategory[cat] || 0, (e && typeof e === 'object' ? e.value : 0) || 0);
                                 return sum + Math.max(goal, saved);
                             }, 0);
-                            return Math.round(projectedTotal / projectedSavings.projectedIncome * 100);
+                            return Math.round(projectedTotal / proj.projectedIncome * 100);
                         }
                         const income = incomeByYear[year];
                         if (!income) return null;
@@ -646,12 +740,10 @@ document.addEventListener('alpine:init', () => {
                         this.indexReturnsData
                     );
                 }
-                // Budget income Sankey — render the current projected year (first year not yet in income.csv)
+                // Budget section — shows the selected year only; clears when that year has no budget
                 if (this.budgetData && this.dataLoadError === null) {
-                    const latestYear = (Object.keys(this.budgetData)
-                        .filter(y => !this.incomeData?.years.includes(y)).sort()[0])
-                        || Object.keys(this.budgetData).sort().pop();
-                    const latestData = this.budgetData[latestYear];
+                    const latestYear = this.budgetYear;
+                    const latestData = latestYear ? this.budgetData[latestYear] : null;
                     if (latestData?.income) {
                         createBudgetIncomeSankeyChart(
                             'budgetIncomeSankeyChart',
@@ -661,31 +753,36 @@ document.addEventListener('alpine:init', () => {
                             latestData.taxes,
                             this.theme.classified
                         );
+                    } else if (window.budgetIncomeSankeyChart?.destroy) {
+                        window.budgetIncomeSankeyChart.destroy();
+                        window.budgetIncomeSankeyChart = null;
                     }
+                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income);
 
-                    // Savings progress chart
-                    if (latestData?.savings) {
-                        const savingsRows = Object.entries(latestData.savings.by_category || {}).map(([category, item]) => ({
-                            label: category,
-                            annualBudget: item.goal  || 0,
-                            actual:       item.value || 0,
-                            type: 'savings',
-                        }));
-                        createBudgetProgressChart('budgetSavingsProgressChart', savingsRows, this.theme.classified);
-                    }
+                    // Savings progress chart (empty rows just clears the chart)
+                    const savingsRows = Object.entries(latestData?.savings?.by_category || {}).map(([category, item]) => ({
+                        label: category,
+                        annualBudget: item.goal  || 0,
+                        actual:       item.value || 0,
+                        type: 'savings',
+                    }));
+                    createBudgetProgressChart('budgetSavingsProgressChart', savingsRows, this.theme.classified);
+                    this.setNoData('budgetSavingsProgressChart', savingsRows.length === 0);
 
                     // Spending progress chart
                     const discItems = latestData?.spending?.sections?.discretionary?.items || {};
-                    if (Object.keys(discItems).length > 0) {
-                        const spendingRows = Object.entries(discItems).map(([label, item]) => ({
-                            label, annualBudget: item.budget || 0, actual: item.spent || 0, type: 'discretionary'
-                        }));
-                        createBudgetProgressChart('budgetSpendingProgressChart', spendingRows, this.theme.classified);
-                    }
+                    const spendingRows = Object.entries(discItems).map(([label, item]) => ({
+                        label, annualBudget: item.budget || 0, actual: item.spent || 0, type: 'discretionary'
+                    }));
+                    createBudgetProgressChart('budgetSpendingProgressChart', spendingRows, this.theme.classified);
+                    this.setNoData('budgetSpendingProgressChart', spendingRows.length === 0);
 
                     // Budget baseline chart (single horizontal bar: YTD actual vs annual baseline budget)
                     const baselineTotal = latestData?.spending?.sections?.baseline?.total;
-                    if (baselineTotal > 0) {
+                    this.setNoData('budgetBaselineChart', !(baselineTotal > 0));
+                    if (!(baselineTotal > 0)) {
+                        createBudgetProgressChart('budgetBaselineChart', [], this.theme.classified);
+                    } else {
                         const totalDiscretionaryActual = Object.values(
                             latestData?.spending?.sections?.discretionary?.items || {}
                         ).reduce((sum, item) => sum + (item.spent || 0), 0) || 0;
