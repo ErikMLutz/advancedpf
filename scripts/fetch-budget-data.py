@@ -11,6 +11,7 @@ Requires: pip install yfinance pyyaml
 """
 
 import json
+import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -18,8 +19,8 @@ from pathlib import Path
 import yaml
 
 BASE = Path(__file__).parent.parent
-BUDGET_YAML = BASE / 'data' / 'budget.yaml'
-OUTPUT = BASE / 'web' / 'data' / 'budget.json'
+BUDGET_YAML = Path(os.environ.get('ADVANCEDPF_DATA_DIR', BASE / 'data')) / 'budget.yaml'
+OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 'data')) / 'budget.json'
 
 TODAY = date.today()
 

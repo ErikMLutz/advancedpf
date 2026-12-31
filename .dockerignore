@@ -1,0 +1,9 @@
+# Only what the image needs. Everything else, data folders above all, stays out of the build.
+*
+!server/requirements.txt
+!server/advancedpf_server
+!scripts/fetch-*.py
+!web
+web/data
+**/__pycache__
+**/*.db

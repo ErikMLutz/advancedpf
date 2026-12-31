@@ -13,13 +13,14 @@ Requires: pip install yfinance
 
 import csv
 import json
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 BASE = Path(__file__).parent.parent
-POSITIONS_CSV = BASE / 'data' / 'positions.csv'
-OUTPUT = BASE / 'web' / 'data' / 'position_info.json'
+POSITIONS_CSV = Path(os.environ.get('ADVANCEDPF_DATA_DIR', BASE / 'data')) / 'positions.csv'
+OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 'data')) / 'position_info.json'
 
 
 def get_positions():

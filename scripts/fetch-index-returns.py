@@ -11,7 +11,8 @@ import json
 import os
 import sys
 
-OUTPUT = os.path.join(os.path.dirname(__file__), '..', 'web', 'data', 'sp500_returns.json')
+GENERATED_DIR = os.environ.get('ADVANCEDPF_GENERATED_DIR') or os.path.join(os.path.dirname(__file__), '..', 'web', 'data')
+OUTPUT = os.path.join(GENERATED_DIR, 'sp500_returns.json')
 START_YEAR = 2020
 
 
