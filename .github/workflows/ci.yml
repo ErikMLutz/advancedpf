@@ -39,8 +39,8 @@ jobs:
         run: |
           npm install --no-save playwright@1
           npx playwright install --with-deps chromium
-      - name: Open the dashboard on mock data
-        run: node test/e2e/smoke.mjs
+      - name: Click through the dashboard on mock data, desktop and phone
+        run: node test/e2e/dashboard.mjs
         env:
           SCREENSHOT_DIR: screenshots
       - name: Keep screenshots
@@ -65,8 +65,8 @@ jobs:
         run: |
           npm install --no-save playwright@1
           npx playwright install --with-deps chromium
-      - name: Open the dashboard served by the container
-        run: node test/e2e/smoke.mjs
+      - name: Click through the dashboard served by the container
+        run: node test/e2e/dashboard.mjs
         env:
           BASE_URL: http://127.0.0.1:8010
           EXTRA_HEADERS: '{"Remote-User": "test", "Remote-Groups": "private"}'
