@@ -10,6 +10,17 @@
 - Use lowercase for all UI-facing text (chart labels, legend entries, axis ticks, tooltips) — exception: top-level section headers (e.g. "Net Worth", "Cash Flow", "Savings", "Taxes")
 - Always use the theme's classified color scheme for all chart colors — never hardcode hex values. Available colors: `background`, `backgroundAlt`, `text`, `textSubtle`, `accent`, `accentAlt`, `chart1`–`chart5`, `chartWarn`, `chartAlarm`
 
+## Mock data and tests
+
+Agents work on fictional data only. Never read `data/`, never run `load-real-data` or `save-real-data`.
+
+- `just serve-mock` — generate mock data into `mock-data/` and serve the dashboard on it (http://127.0.0.1:8000/). The server adds an `X-AdvancedPF-Data: mock` header.
+- `just test` — JavaScript tests (`node --test`) and Python tests (`pytest`), all on mock data.
+- `just test-browser` — opens the dashboard on mock data in Chromium and saves screenshots (needs Playwright). CI runs this and keeps the screenshots as an artifact.
+- `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
+- `server/advancedpf_server/` — the database layer: `schema.sql`, the one-time CSV import (`python -m advancedpf_server import`), and an export back to the same file formats. Its output never prints amounts or account names.
+- The repository is public: commit no real numbers, account names, hostnames, addresses or secrets.
+
 ## Overview
 
 Personal finance dashboard web app that visualizes financial data from CSV files. Built with Alpine.js and Chart.js for simplicity. Prioritizes clean, maintainable code over pixel-perfect replication of the original Python version.
