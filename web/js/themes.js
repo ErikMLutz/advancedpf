@@ -124,6 +124,33 @@ function hueToRgb(p, q, t) {
     return p;
 }
 
+// --- Chart colors ---
+
+/**
+ * A different color for each of `count` series: chart1-chart5 first, then blends of them with each
+ * other, the background or the text, each picked to stand out most from the colors already in use.
+ * @param {Object} classified - Classified color scheme
+ * @param {number} count
+ * @returns {string[]} Hex colors
+ */
+function distinctChartColors(classified, count) {
+    const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    const blend = (a, b, t) => '#' + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+    const distance = (a, b) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]));
+
+    const colors = [classified.chart1, classified.chart2, classified.chart3, classified.chart4, classified.chart5].slice(0, count);
+    const candidates = colors.flatMap(c => [0.3, 0.5, 0.7].flatMap(t =>
+        [classified.background, classified.text, ...colors].map(other => blend(c, other, t))));
+    // Colors with a meaning of their own on the charts
+    const reserved = [classified.chartWarn, classified.accentAlt];
+    while (colors.length < count) {
+        // Being hard to see against the background counts double
+        const room = c => Math.min(distance(c, classified.background) / 2, ...[...colors, ...reserved].map(used => distance(c, used)));
+        colors.push(candidates.reduce((best, c) => room(c) > room(best) ? c : best));
+    }
+    return colors;
+}
+
 // --- Theme API ---
 
 /**

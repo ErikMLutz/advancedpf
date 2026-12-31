@@ -64,6 +64,9 @@ const CONFIG = {
     }
 };
 
+// Below this many pixels a chart is on a phone-sized screen, and needs shorter or wrapped labels
+const NARROW_CHART = 420;
+
 // Format a dollar value as $X,XXX.Xk (divided by 1000, with commas)
 function fmtK(value, decimals = 1) {
     const k = (value / 1000).toFixed(decimals);

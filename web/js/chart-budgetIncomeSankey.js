@@ -18,6 +18,8 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
         window.budgetIncomeSankeyChart.destroy();
     }
 
+    const isNarrow = ctx.parentElement.clientWidth < NARROW_CHART;
+
     const incomeSourceColors = {
         'salary':     classified.chart1,
         'bonus':      classified.chart2,
@@ -113,12 +115,13 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
         afterDraw(chart) {
             if (!isOverrun) return;
             const { ctx: c, width, height } = chart;
-            const msg = `⚠ overrun: planned savings + spending exceeds income by $${fmtK(Math.abs(unaccounted), 1)}k`;
+            const lines = ['⚠ overrun: planned savings + spending', `exceeds income by $${fmtK(Math.abs(unaccounted), 1)}k`];
+            if (width >= NARROW_CHART) lines.splice(0, 2, lines.join(' '));
             c.save();
             c.font = '300 12px sans-serif';
             c.fillStyle = classified.chartWarn;
             c.textAlign = 'center';
-            c.fillText(msg, width / 2, height - 8);
+            lines.reverse().forEach((line, i) => c.fillText(line, width / 2, height - 8 - i * 15));
             c.restore();
         }
     };
@@ -145,11 +148,14 @@ function createBudgetIncomeSankeyChart(canvasId, income, savings, spending, taxe
                 nodeWidth: 12,
                 nodePadding: 24,
                 color: classified.text,
+                // No room for this one on a phone; the section heading gives gross income
+                labels: isNarrow ? { 'gross income': ' ' } : undefined,
             }]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { bottom: !isOverrun ? 0 : isNarrow ? 44 : 28 } },
             plugins: {
                 legend: { display: false },
                 tooltip: {

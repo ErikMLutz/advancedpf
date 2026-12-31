@@ -72,7 +72,7 @@ Data Flow: CSV → dataLoader → dataProcessing → charts → display
 - **manifest.yaml**: Account metadata — YAML dict of accounts. Each key is an account name (matching `account` column in CSVs). Fields:
   - `type` — account type string, e.g. `cash`, `securities`, `property`, `debt`
   - `retirement` — boolean; marks account as a retirement account
-  - `tax_treatment` — tax treatment for retirement accounts; known values: `roth ira`, `roth 401(k)`, `traditional ira`, `hsa`; defaults to `taxable` if omitted
+  - `tax_treatment` — tax treatment for retirement accounts; known values: `roth ira`, `roth 401(k)`, `traditional ira`, `hsa`; if omitted, worked out from the account name (`/401k`, `/roth/ira`, `/hsa`), pre-tax unless it says roth or hsa; see `taxTreatmentOf()`
   - `debt_applies_to` — for `type: debt` accounts, the name of the asset account this debt is linked to (used for netting)
   - `title` — optional display name override; falls back to the account key if absent
   - `primary_residence_since` — YYYY-MM-DD date when the property became a primary residence (inclusive)
@@ -104,8 +104,8 @@ Both provide:
 
 ### Key Functions
 
-- **computePositionsData(rawPositions, manifest)**: Latest forward-filled value per (account, position); splits into `{ retirement, nonRetirement }` arrays of `{ label, value }` sorted by value descending.
-- **computePositionsByAccount(rawPositions)**: Latest forward-filled value per (account, position) keyed by account.
+- **computePositionsData(rawPositions, manifest)**: Latest forward-filled value per (account, position) as of the viewed year; splits into `{ retirement, nonRetirement }` arrays of `{ label, value }` sorted by value descending.
+- **computePositionsByAccount(rawPositions)**: Same, keyed by account.
 - **computeValueOverLast12Months(sources)**: Combines sources, YoY comparison, 6-month rolling avg
 - **computeSavingsAllocation(rows, manifest)**: Splits positive (savings) from negative (withdrawals) rows *before* aggregation. Returns `{ years, datasets, withdrawals }`.
 - **computeAssetAllocation(sources, manifest)**: Asset breakdown by category for current month
@@ -116,6 +116,7 @@ Both provide:
 - **computeUnderlyingPositions(positionsData, positionHoldings)**: Expands positions into their underlying fund constituents using `position_holdings.json`.
 - **computeSectorPositions(positionsData, positionSectors)**: Aggregates position values by sector using `position_sectors.json`.
 - **computeProgressHistory(rawData, manifest)**: Monthly aggregate snapshots for the ProjectionLab API integration.
+- **distinctChartColors(classified, count)** (themes.js): A different color per series when a chart may have more than five.
 - **categorizeAccount(account)**: Maps an account object `{type, retirement, primary_residence, investment_property}` → category string (e.g. `'retirement securities'`)
 - **computeBudgetSavings(entries)**: Categorizes budget savings by account path → tax-treatment label
 - **computeBudgetSpending(data)**: Normalizes baseline dict + discretionary array into `{ total, sections }`

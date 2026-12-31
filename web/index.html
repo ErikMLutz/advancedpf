@@ -148,7 +148,7 @@
                         <!-- Settings Tabs -->
                         <div x-data="{ activeTab: 'general' }">
                             <!-- Tab Navigation -->
-                            <div class="flex gap-4 border-b mb-8"
+                            <div class="flex flex-wrap gap-x-4 gap-y-2 border-b mb-8"
                                  :style="`border-color: ${theme.classified.backgroundAlt};`">
                                 <button @click="activeTab = 'general'"
                                         :style="activeTab === 'general' ? `color: ${theme.classified.text}; border-color: ${theme.classified.accent};` : `color: ${theme.classified.textSubtle};`"
@@ -335,9 +335,9 @@
                                  :style="`border-color: ${theme.classified.backgroundAlt};`">
 
                             <!-- Split Layout: Mapping (left) + Preview (right) -->
-                            <div class="flex gap-6 items-stretch">
+                            <div class="flex flex-col md:flex-row gap-6 items-stretch">
                                 <!-- Left: Theme Mapping Table -->
-                                <div class="w-1/2">
+                                <div class="w-full md:w-1/2">
                             <div class="flex items-center justify-between mb-4">
                                 <h4 class="text-sm font-light opacity-70">Theme Mapping</h4>
 
@@ -367,11 +367,11 @@
                             <!-- Mapping Table -->
                             <div class="space-y-2">
                                 <template x-for="(purpose, index) in getMappingPurposes()" :key="purpose">
-                                    <div class="flex items-center gap-4 py-2"
+                                    <div class="flex items-center gap-2 md:gap-4 py-2"
                                          :style="`border-color: ${theme.classified.backgroundAlt};`"
                                          :class="index > 0 ? 'border-t' : ''">
                                         <!-- Purpose Label -->
-                                        <div class="w-32 text-sm font-light opacity-70" x-text="formatPurposeLabel(purpose)"></div>
+                                        <div class="w-20 md:w-32 text-sm font-light opacity-70" x-text="formatPurposeLabel(purpose)"></div>
 
                                         <!-- Color Family Dropdown -->
                                         <div x-data="{ open: false, closeTimer: null, openUpward: false }"
@@ -381,7 +381,7 @@
                                             <button @click="open = !open; openUpward = ($el.getBoundingClientRect().bottom + 250 > window.innerHeight)"
                                                     x-ref="colorButton"
                                                     :style="`border-color: ${theme.classified.backgroundAlt};`"
-                                                    class="px-3 py-1 text-sm border hover:opacity-70 transition-opacity min-w-32 text-left">
+                                                    class="px-3 py-1 text-sm border hover:opacity-70 transition-opacity min-w-28 md:min-w-32 text-left">
                                                 <span x-text="formatColorName(themeMapping[purpose].split('.')[0])"></span>
                                             </button>
                                             <div x-show="open"
@@ -432,14 +432,14 @@
 
                                         <!-- Color Preview -->
                                         <div :style="`background-color: ${getMappingColor(purpose)}; border: 1px solid ${theme.classified.backgroundAlt};`"
-                                             class="w-8 h-8"></div>
+                                             class="w-8 h-8 shrink-0"></div>
                                     </div>
                                 </template>
                             </div>
                                 </div><!-- End Left: Theme Mapping Table -->
 
                                 <!-- Right: Live Preview -->
-                                <div class="w-1/2"
+                                <div class="w-full md:w-1/2"
                                      x-data="{
                                          sampleView: 'month',
 
@@ -766,7 +766,7 @@
                                                     <input type="text"
                                                            x-model="plApiKey"
                                                            placeholder="your ProjectionLab plugin API key"
-                                                           class="flex-1 font-light outline-none"
+                                                           class="flex-1 min-w-0 font-light outline-none"
                                                            :style="`background: transparent; border: 1px solid ${theme.classified.backgroundAlt}; color: ${theme.classified.text}; border-radius: 4px; padding: 6px 10px;`">
                                                     <button @click="plSaveApiKey()"
                                                             :style="`border-color: ${theme.classified.backgroundAlt};`"
@@ -991,8 +991,8 @@
                     <div style="position: relative; height: 550px; width: 100%;">
                         <canvas id="budgetIncomeSankeyChart"></canvas>
                     </div>
-                    <div style="display:flex; gap:1rem; width:100%; margin-top:2rem;">
-                        <div style="flex:1; min-width:0;">
+                    <div class="chart-pair grid grid-cols-2 gap-4 w-full mt-8">
+                        <div class="min-w-0">
                             <p class="text-xl font-light mb-2"
                                :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
                                x-text="budgetData ? (() => { const yr = budgetYear; const cats = Object.values(budgetData[yr]?.savings?.by_category || {}); const actual = cats.reduce((s,c) => s+(c.value||0),0); const goal = cats.reduce((s,c) => s+(c.goal||0),0); return `savings goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'savings goals'">savings goals</p>
@@ -1000,7 +1000,7 @@
                                 <canvas id="budgetSavingsProgressChart"></canvas>
                             </div>
                         </div>
-                        <div style="flex:1; min-width:0;">
+                        <div class="min-w-0">
                             <p class="text-xl font-light mb-2"
                                :style="`color: ${theme ? theme.classified.textSubtle : textColor};`"
                                x-text="budgetData ? (() => { const yr = budgetYear; const items = Object.values(budgetData[yr]?.spending?.sections?.discretionary?.items || {}); const actual = items.reduce((s,i) => s+(i.spent||0),0); const goal = items.reduce((s,i) => s+(i.budget||0),0); return `discretionary spending goals ($${fmtK(actual,0)}k / $${fmtK(goal,0)}k)`; })() : 'discretionary spending goals'">discretionary spending goals</p>

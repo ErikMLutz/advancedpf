@@ -114,10 +114,10 @@ function createPortfolioPerformanceChart(canvasId, data, classified, indexReturn
                     offset: 2,
                     color: classified.textSubtle,
                     font: { size: 10, weight: 300 },
-                    formatter: (value) => {
+                    formatter: (value, context) => {
                         if (value === null || value === undefined) return null;
                         const sign = value >= 0 ? '+' : '';
-                        return `${sign}${value.toFixed(1)}%`;
+                        return `${sign}${value.toFixed(context.chart.width < NARROW_CHART ? 0 : 1)}%`;
                     }
                 }
             },

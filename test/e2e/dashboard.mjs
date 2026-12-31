@@ -88,6 +88,20 @@ async function expectFitsScreen(page) {
     assert.equal(outside.slice(0, 6).join('\n'), '', `${outside.length} thing(s) stick out past the side of the screen`);
 }
 
+/** Settings scrolls inside its own box, which expectFitsScreen skips, so check that box here. */
+async function expectSettingsFit(page) {
+    const [content, box] = await page.getByRole('heading', { name: 'Settings' }).evaluate((h) => {
+        const modal = h.closest('.fixed');
+        return [modal.scrollWidth, modal.clientWidth];
+    });
+    const sticking = await page.evaluate(() => {
+        const column = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Settings').parentElement.getBoundingClientRect();
+        return [...document.querySelectorAll('.fixed .space-y-2 > div > *')].filter(el => el.offsetWidth && el.getBoundingClientRect().right > column.right + 1).length;
+    });
+    assert.equal(sticking, 0, 'theme rows stick out of the settings column');
+    assert.ok(content <= box + 1, `settings is ${content}px wide in a ${box}px screen`);
+}
+
 const state = (page, key) => page.evaluate(
     k => JSON.parse(JSON.stringify(window.Alpine.$data(document.querySelector('[x-data="dashboard"]'))[k] ?? null)), key);
 const labelsOf = (page, id) => page.evaluate(i => window.Chart.getChart(i).data.labels, id);
@@ -153,6 +167,13 @@ async function clickThrough(browser, screen) {
         [thisYear, years, firstHeadline] = [await state(page, 'selectedYear'), await state(page, 'availableYears'), await headline()];
         assert.match(firstHeadline, /\$[\d,.]+k/);
         await expectFitsScreen(page);
+        const { colors, credit } = await page.evaluate(() => ({
+            colors: window.Chart.getChart('savingsChart').data.datasets
+                .filter(d => !/\((planned|over)\)/.test(d.label)).map(d => d.backgroundColor),
+            credit: window.Chart.getChart('creditSpendingChart').scales.y.ticks.map(t => t.label),
+        }));
+        assert.equal(new Set(colors).size, colors.length, `savings categories share a color: ${colors}`);
+        assert.equal(new Set(credit).size, credit.length, `the credit card axis repeats labels: ${credit}`);
     }, { shot: 'page' });
     if (!years) return context.close(); // nothing else can work
 
@@ -198,6 +219,7 @@ async function clickThrough(browser, screen) {
         await expectDrawn(page, ['netWorthChart', 'netWorth12MonthsChart', 'assetAllocationChart']);
         assert.deepEqual(await labelsOf(page, 'netWorthGrowthChart'), [], 'growth has no earlier year to compare with, so it should be empty');
         await page.locator('#netWorthGrowthChart-nodata').waitFor();
+        await page.locator('#positionsSingleChart-nodata').waitFor(); // mock positions start in 2020
         await expectFitsScreen(page);
     }, { shot: 'page' });
 
@@ -251,6 +273,7 @@ async function clickThrough(browser, screen) {
         assert.equal(await state(page, 'printMode'), true);
         await page.waitForTimeout(400);
         await expectFitsScreen(page);
+        await expectSettingsFit(page);
     });
     await step('print mode', async () => {
         await closeSettings();
@@ -268,15 +291,18 @@ async function clickThrough(browser, screen) {
         const after = await labelsOf(page, 'savingsChart');
         assert.ok(after.length < before.length && after[0] === String(Number(thisYear) - 1), `savings chart shows ${after}`);
         await expectFitsScreen(page);
+        await expectSettingsFit(page);
     });
 
     await step('settings theme', async () => {
         await openSettings('Theme');
         await expectFitsScreen(page);
+        await expectSettingsFit(page);
     });
     await step('settings projectionlab', async () => {
         await openSettings('ProjectionLab');
         await expectFitsScreen(page);
+        await expectSettingsFit(page);
     });
 
     const themes = await state(page, 'allThemes');

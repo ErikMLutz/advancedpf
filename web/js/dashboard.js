@@ -693,25 +693,7 @@ document.addEventListener('alpine:init', () => {
                     this.setNoData('netWorthGrowthChart', filtered.length === 0);
                 }
 
-                if (this.positionsData && this.dataLoadError === null &&
-                    (this.positionsData.retirement.length > 0 || this.positionsData.nonRetirement.length > 0)) {
-                    window._positionsArgs = {
-                        data: this.positionsData,
-                        classified: this.theme.classified,
-                        positionInfo: this.positionInfoData,
-                        underlyingData: this.underlyingPositionsData,
-                        sectorData: this.sectorPositionsData,
-                        view: this.positionsView,
-                    };
-                    createPositionsChart(
-                        this.positionsData,
-                        this.theme.classified,
-                        this.positionInfoData,
-                        this.underlyingPositionsData,
-                        this.sectorPositionsData,
-                        this.printMode ? 'all' : this.positionsView
-                    );
-                }
+                this.drawPositions();
 
                 if (this.portfolioPerformanceData && this.portfolioPerformanceData.years.length > 0 && this.dataLoadError === null) {
                     const since = String(this.portfolioPerformanceSince || 0);
@@ -824,20 +806,38 @@ document.addEventListener('alpine:init', () => {
 
         setPositionsView(view) {
             this.positionsView = view;
-            if (this.positionsData && this.dataLoadError === null &&
-                (this.positionsData.retirement.length > 0 || this.positionsData.nonRetirement.length > 0)) {
-                // Defer to next tick so Alpine has shown/hidden the canvases before rendering
-                this.$nextTick(() => {
-                    createPositionsChart(
-                        this.positionsData,
-                        this.theme.classified,
-                        this.positionInfoData,
-                        this.underlyingPositionsData,
-                        this.sectorPositionsData,
-                        this.printMode ? 'all' : view
-                    );
-                });
-            }
+            // Defer to next tick so Alpine has shown/hidden the canvases before rendering
+            this.$nextTick(() => this.drawPositions());
+        },
+
+        drawPositions() {
+            if (!this.positionsData || this.dataLoadError !== null) return;
+            const { retirement, nonRetirement } = this.positionsData;
+            const args = {
+                data: this.positionsData,
+                classified: this.theme.classified,
+                positionInfo: this.positionInfoData,
+                underlyingData: this.underlyingPositionsData,
+                sectorData: this.sectorPositionsData,
+                view: this.positionsView,
+            };
+            window._positionsArgs = args; // for the print handlers in index.html
+            const view = this.printMode ? 'all' : args.view;
+            createPositionsChart(args.data, args.classified, args.positionInfo, args.underlyingData, args.sectorData, view);
+
+            // A year from before the first positions snapshot has nothing to show
+            const all = [...retirement, ...nonRetirement];
+            const byView = {
+                overall: all, retirement, 'non-retirement': nonRetirement,
+                underlying: this.underlyingPositionsData, sectors: this.sectorPositionsData,
+            };
+            const isEmpty = rows => !rows || rows.length === 0;
+            this.setNoData('positionsSingleChart', isEmpty(byView[args.view]));
+            this.setNoData('allPositionsChart', isEmpty(all));
+            this.setNoData('retirementPositionsChart', isEmpty(retirement));
+            this.setNoData('nonRetirementPositionsChart', isEmpty(nonRetirement));
+            this.setNoData('positionsUnderlyingPrintChart', isEmpty(byView.underlying));
+            this.setNoData('positionsSectorsPrintChart', isEmpty(byView.sectors));
         },
 
         switchScheme(schemeName) {

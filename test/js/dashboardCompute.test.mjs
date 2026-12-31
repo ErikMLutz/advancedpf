@@ -46,7 +46,7 @@ test('asset allocation has the expected categories and positive totals', () => {
 test('retirement tax allocation covers each tax treatment', () => {
     const rows = ctx.computeRetirementTaxAllocation(sources(), raw.manifest);
     const treatments = Array.from(rows, r => r.treatment).sort();
-    assert.deepEqual(treatments, ['hsa', 'roth 401(k)', 'roth ira', 'taxable', 'traditional ira']);
+    assert.deepEqual(treatments, ['hsa', 'roth 401(k)', 'roth ira', 'traditional 401(k)', 'traditional ira']);
     assert.ok(Math.abs(rows.reduce((s, r) => s + r.proportion, 0) - 1) < 1e-9);
 });
 
@@ -64,6 +64,31 @@ test('positions split into retirement and non-retirement', () => {
     assert.ok(under.some(r => r.label === 'AAPL'));
     const sectors = ctx.computeSectorPositions(p, d.webData['position_sectors.json']);
     assert.ok(sectors.some(r => r.label === 'technology'));
+});
+
+test('a past year shows the positions held then', () => {
+    const labels = p => Array.from([...p.retirement, ...p.nonRetirement], r => `${r.label} ${r.value}`).join();
+    const now = ctx.computePositionsData(raw.positions, raw.manifest);
+    try {
+        ctx.viewYear = 2022;
+        const then = ctx.computePositionsData(raw.positions, raw.manifest);
+        assert.ok(then.retirement.length > 0);
+        assert.notEqual(labels(then), labels(now));
+        ctx.viewYear = 2014; // before the first positions snapshot
+        assert.equal(labels(ctx.computePositionsData(raw.positions, raw.manifest)), '');
+        assert.equal(Object.keys(ctx.computePositionsByAccount(raw.positions)).length, 0);
+    } finally { delete ctx.viewYear; }
+});
+
+test('tax treatment falls back to the account name, and is never taxable for retirement money', () => {
+    const of = (account, extra = {}) => ctx.taxTreatmentOf({ account, retirement: true, ...extra });
+    assert.equal(of('/bank/401k'), 'traditional 401(k)');
+    assert.equal(of('/bank/roth/401k'), 'roth 401(k)');
+    assert.equal(of('/bank/rollover/ira'), 'traditional ira');
+    assert.equal(of('/bank/hsa'), 'hsa');
+    assert.equal(of('/bank/pension'), 'tax-deferred');
+    assert.equal(of('/bank/401k', { tax_treatment: 'roth 401(k)' }), 'roth 401(k)');
+    assert.equal(of('/bank/brokerage', { retirement: false }), 'taxable');
 });
 
 test('portfolio performance and retirement growth produce finite numbers', () => {

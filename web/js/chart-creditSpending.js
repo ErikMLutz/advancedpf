@@ -39,7 +39,7 @@ function createCreditSpendingChart(canvasId, data, classified) {
                 },
                 {
                     type: 'line',
-                    label: 'Trailing avg (this year)',
+                    label: 'trailing avg (this year)',
                     data: thisYearAvg,
                     borderColor: classified.chart2,
                     backgroundColor: 'transparent',
@@ -52,7 +52,7 @@ function createCreditSpendingChart(canvasId, data, classified) {
                 },
                 {
                     type: 'line',
-                    label: 'Trailing avg (last year)',
+                    label: 'trailing avg (last year)',
                     data: lastYearAvg,
                     borderColor: classified.chart3,
                     backgroundColor: 'transparent',
@@ -110,8 +110,10 @@ function createCreditSpendingChart(canvasId, data, classified) {
                     ticks: {
                         color: classified.textSubtle,
                         font: { size: 11, weight: 300 },
-                        callback: function(value) {
-                            return '$' + fmtK(value, 0) + 'k';
+                        callback: function(value, index, ticks) {
+                            // Steps under $1k need decimals, or neighbouring labels round to the same number
+                            const decimals = ticks.every(t => t.value % 1000 === 0) ? 0 : ticks.every(t => t.value % 100 === 0) ? 1 : 2;
+                            return '$' + fmtK(value, decimals) + 'k';
                         }
                     },
                     grid: { color: classified.backgroundAlt }
