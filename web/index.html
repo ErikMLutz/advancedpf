@@ -1161,13 +1161,13 @@
 
                 <!-- Positions Section -->
                 <div id="positions-section" x-show="!hasError" class="w-full mt-16">
-                    <div class="mb-8 flex items-baseline justify-between">
+                    <div class="mb-8 flex flex-wrap items-baseline justify-between gap-y-2">
                         <h2 class="text-4xl font-light mb-1"
                             :style="`color: ${theme ? theme.classified.text : textColor};`">
                             Positions
                         </h2>
                         <!-- 4-way toggle (hidden in print) -->
-                        <div class="positions-toggle flex gap-1">
+                        <div class="positions-toggle flex flex-wrap gap-1">
                             <template x-for="opt in ['overall', 'retirement', 'non-retirement', 'underlying', 'sectors', 'all']" :key="opt">
                                 <button
                                     @click="setPositionsView(opt)"
@@ -1182,12 +1182,12 @@
                     </div>
 
                     <!-- Single chart view (overall / retirement / non-retirement) -->
-                    <div class="positions-single-view" x-show="positionsView !== 'all'" style="position: relative; height: 350px; width: 100%;">
+                    <div class="positions-single-view" x-show="positionsView !== 'all' && !printMode" style="position: relative; height: 350px; width: 100%;">
                         <canvas id="positionsSingleChart"></canvas>
                     </div>
 
                     <!-- All charts view (shown when toggle is "all", always shown in print) -->
-                    <div class="positions-all-view" x-show="positionsView === 'all'">
+                    <div class="positions-all-view" x-show="positionsView === 'all' || printMode">
                         <!-- Overall exposure -->
                         <div class="w-full mb-8">
                             <h2 class="text-xl font-light mb-4"
@@ -1306,7 +1306,7 @@
                                                               :style="`color: ${row.isSubRow ? theme.classified.chartWarn : theme.classified.text};`"></span>
                                                         <span x-show="row.debtRows && row.debtRows.length > 0"
                                                               class="ml-2 text-sm"
-                                                              :style="`color: ${theme.classified.textSubtle};`"
+                                                              :style="{ color: theme.classified.textSubtle }"
                                                               x-text="`(net ${formatAccountCurrency(row.netValue)})`"></span>
                                                     </td>
                                                 </tr>

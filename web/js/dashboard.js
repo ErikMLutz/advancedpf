@@ -680,7 +680,9 @@ document.addEventListener('alpine:init', () => {
                     );
                 }
 
-                if (this.netWorthGrowthData && this.netWorthGrowthData.length > 0 && this.dataLoadError === null) {
+                // Drawn even when empty (the first year has nothing to compare with), so that switching
+                // years doesn't leave the previous year's line behind.
+                if (this.netWorthGrowthData && this.dataLoadError === null) {
                     const since = String(this.netWorthGrowthSince || 0);
                     const filtered = this.netWorthGrowthData.filter(d => d.month.split('-')[0] >= since);
                     createNetWorthGrowthChart(
@@ -688,6 +690,7 @@ document.addEventListener('alpine:init', () => {
                         filtered,
                         this.theme.classified
                     );
+                    this.setNoData('netWorthGrowthChart', filtered.length === 0);
                 }
 
                 if (this.positionsData && this.dataLoadError === null &&
