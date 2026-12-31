@@ -71,13 +71,26 @@ test('values have the signs the dashboard expects', () => {
     const d = generate({ today: TODAY });
     assert.ok(d.csv['debt.csv'].every(r => r.value <= 0), 'debt is negative');
     assert.ok(d.csv['cash_spending.csv'].every(r => r.value < 0), 'cash spending is negative');
-    const credit = d.csv['credit.csv'];
-    assert.ok(credit.filter(r => r.value < 0).length > credit.length * 0.9, 'credit is mostly spending');
-    assert.ok(credit.some(r => r.value > 0), 'some refunds');
+    assert.ok(d.csv['credit.csv'].every(r => r.value < 0), 'card bill payments are negative');
     assert.ok(d.csv['savings.csv'].some(r => r.amount < 0), 'one withdrawal year');
     for (const name of ['cash.csv', 'property.csv', 'securities.csv', 'positions.csv']) {
         assert.ok(d.csv[name].every(r => r.value >= 0), `${name} non-negative`);
     }
+});
+
+test('credit.csv holds card bill payments: about one per card per month', () => {
+    const d = generate({ today: TODAY });
+    const perCardMonth = {};
+    for (const r of d.csv['credit.csv']) {
+        const key = `${r.account}|${r.date.slice(0, 7)}`;
+        perCardMonth[key] = (perCardMonth[key] || 0) + 1;
+    }
+    const counts = Object.values(perCardMonth);
+    assert.ok(counts.every(n => n <= 2), 'at most a bill and one extra payment');
+    assert.ok(counts.filter(n => n === 1).length > counts.length * 0.8, 'mostly one payment');
+    assert.ok(perCardMonth['/mockcard/visa|2026-12'], 'this month\'s bill is there once paid');
+    const early = generate({ today: '2026-12-10' });
+    assert.ok(!early.csv['credit.csv'].some(r => r.date > '2026-12-10'), 'no bill before its date');
 });
 
 test('budget covers last, current and next year, and budget.json matches', () => {

@@ -35,9 +35,12 @@ CREATE TABLE balances (
 );
 CREATE INDEX balances_kind_account_date ON balances (kind, account, date);
 
--- Dated events: credit.csv (card transactions) and cash_spending.csv.
--- source_ref holds a stable id for entries that arrive later (for example an email's id),
--- so the same entry can't be added twice.
+-- Dated events: credit.csv and cash_spending.csv.
+-- credit = credit card bill payments (the whole bill, negative), which is how card spending
+-- is tracked; not individual purchases. cash_spending = large one-off cash outlays.
+-- Entries added later by the app or the MCP carry source_ref, a stable id from where they
+-- came from (for example the payment confirmation number, or the email's id), so the same
+-- payment can't be added twice.
 CREATE TABLE transactions (
     id          INTEGER PRIMARY KEY,
     kind        TEXT NOT NULL CHECK (kind IN ('credit', 'cash_spending')),

@@ -12,6 +12,7 @@
 // Output (formats match what web/js/dataLoader.js and dashboard.js read):
 //   <out>/cash.csv property.csv debt.csv securities.csv   snapshot rows: date,account,value
 //   <out>/credit.csv cash_spending.csv                    event rows:    date,account,value
+//                                                         (credit.csv = card bill payments)
 //   <out>/positions.csv                                   date,account,position,value
 //   <out>/income.csv  savings.csv                         annual rows
 //   <out>/manifest.yaml  budget.yaml
@@ -202,19 +203,23 @@ export function generate({ seed = 42, today = new Date().toISOString().slice(0, 
     // Credit cards are in the manifest (as debt, with no debt_applies_to) so validateData()
     // accepts credit.csv; they get no balance rows, and the dashboard leaves them out of net worth.
 
-    // --- credit card transactions (events; spending is negative, refunds positive) ---
+    // --- credit card bill payments (events; negative = paid). Spending is tracked by whole
+    //     card bills, not by purchase: one payment per card per month, the full statement
+    //     balance, with an occasional extra payment. A month's bill is only there once its
+    //     payment date has passed. ---
     for (const { y, m } of months) {
-        const isCurrent = y === ty && m === tm;
-        const lastDay = isCurrent ? Math.max(1, Number(today.slice(8, 10))) : 28;
-        const n = rng.int(12, 30);
-        const seasonal = m === 12 ? 1.35 : m === 7 ? 1.15 : 1.0;
-        for (let i = 0; i < n; i++) {
-            const card = opened(ACCOUNTS['/mockcard/amex'], y, m) && rng.next() < 0.4 ? '/mockcard/amex' : '/mockcard/visa';
-            const amount = -Math.abs(rng.normal(95, 80)) * seasonal - 4;
-            credit.push({ date: ymd(y, m, rng.int(1, lastDay)), account: card, value: round2(amount) });
-        }
-        if (rng.next() < 0.25) {
-            credit.push({ date: ymd(y, m, rng.int(1, lastDay)), account: '/mockcard/visa', value: round2(rng.between(15, 120)) });
+        const seasonal = m === 12 ? 1.35 : m === 1 ? 1.2 : m === 7 ? 1.15 : 1.0;
+        const cards = [['/mockcard/visa', 1900, 18]];
+        if (opened(ACCOUNTS['/mockcard/amex'], y, m)) cards.push(['/mockcard/amex', 1100, 24]);
+        for (const [card, typical, dueDay] of cards) {
+            const date = ymd(y, m, dueDay);
+            if (date > today) continue;
+            const bill = Math.max(150, rng.normal(typical, typical * 0.25)) * seasonal;
+            credit.push({ date, account: card, value: round2(-bill) });
+            if (rng.next() < 0.08) {
+                const extra = ymd(y, m, Math.min(28, dueDay + 3));
+                if (extra <= today) credit.push({ date: extra, account: card, value: round2(-rng.between(100, 600)) });
+            }
         }
     }
     credit.sort((a, b) => a.date.localeCompare(b.date));

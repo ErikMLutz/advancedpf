@@ -65,7 +65,7 @@ Data Flow: CSV → dataLoader → dataProcessing → charts → display
 ### Data Files (in data/) — DO NOT READ
 
 - **cash.csv, property.csv, debt.csv, securities.csv**: Snapshot data (`date, account, value`)
-- **credit.csv**: Event data — transactions by date (`date, account, value`; spending is negative)
+- **credit.csv**: Event data — credit card bill payments by date (`date, account, value`; negative = paid). Card spending is tracked by whole bills, not individual purchases.
 - **manifest.yaml**: Account metadata — YAML dict of accounts. Each key is an account name (matching `account` column in CSVs). Fields:
   - `type` — account type string, e.g. `cash`, `securities`, `property`, `debt`
   - `retirement` — boolean; marks account as a retirement account
