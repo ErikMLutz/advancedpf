@@ -25,6 +25,7 @@ import csv
 import json
 import math
 import os
+import random
 import re
 import time
 import sys
@@ -165,8 +166,6 @@ def _get_latest_nport_accession(series_id):
 
 _figi_lock = threading.Lock()
 _figi_cache = {}  # {cusip: ticker_or_None}; funds share many holdings
-
-
 _figi_deadline = None
 
 
@@ -344,6 +343,13 @@ def fetch_holdings(ticker):
     return {}, 'none'
 
 
+def keep_fuller(holdings, source, existing):
+    """A full list always counts. Without one there are only the largest few, so an earlier list that covers more stays."""
+    if source in ('vanguard', 'nport') or sum(holdings.values()) >= sum((existing or {}).values()):
+        return holdings
+    return existing
+
+
 def main():
     positions = get_positions()
     if not positions:
@@ -367,7 +373,8 @@ def main():
 
     def process_ticker(ticker):
         holdings, source = fetch_holdings(ticker)
-        sectors = fetch_sector_weightings(ticker)
+        holdings = keep_fuller(holdings, source, existing_holdings.get(ticker))
+        sectors = fetch_sector_weightings(ticker) or existing_sectors.get(ticker) or {}
         if holdings:
             coverage = sum(holdings.values()) * 100
             tprint(f'  {ticker}: {len(holdings)} holdings ({coverage:.0f}% coverage) via {source}'
@@ -377,6 +384,7 @@ def main():
                    + (f', {len(sectors)} sectors' if sectors else ''))
         return ticker, holdings, sectors
 
+    random.shuffle(positions)  # if time runs out, it isn't the same funds that miss out every day
     with ThreadPoolExecutor(max_workers=6) as executor:
         futures = {executor.submit(process_ticker, t): t for t in positions}
         for future in as_completed(futures):

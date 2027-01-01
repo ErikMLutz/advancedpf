@@ -78,7 +78,7 @@ def test_the_source_that_covers_more_wins(holdings, monkeypatch):
 
 
 def test_sec_filing_lookup(holdings, monkeypatch):
-    rows = ''.join(f'<invstOrSec><name>N{n}</name><cusip>C{n}</cusip><pctVal>{n / 1000}</pctVal></invstOrSec>'
+    rows = '<invstOrSec><name>X</name><pctVal>0.2</pctVal></invstOrSec><invstOrSec><name>X</name><cusip>INF</cusip><pctVal>inf</pctVal></invstOrSec>' + ''.join(f'<invstOrSec><name>N{n}</name><cusip>C{n}</cusip><pctVal>{n / 1000}</pctVal></invstOrSec>'
                    for n in range(1, 301))
     filing = f'<edgarSubmission xmlns="http://www.sec.gov/edgar/nport">{rows}</edgarSubmission>'
 
@@ -100,9 +100,9 @@ def test_sec_filing_lookup(holdings, monkeypatch):
     monkeypatch.setattr(holdings.requests, 'get', get)
     monkeypatch.setattr(holdings, '_cusips_to_tickers', lambda cusips: {c: c for c in cusips})
     found = holdings.fetch_nport_holdings('FUND')
-    assert len(found) == 250
+    assert len(found) == 249  # one of the top 250 has no CUSIP
     assert found['C300'] == pytest.approx(0.003)
-    assert 'C50' not in found
+    assert 'C50' not in found and 'INF' not in found
 
 
 def answers(holdings, monkeypatch, replies):
@@ -110,6 +110,7 @@ def answers(holdings, monkeypatch, replies):
     calls = []
 
     def post(url, json, timeout):
+        assert timeout <= 30
         calls.append([job['idValue'] for job in json])
         reply, now = requests.Response(), replies.pop(0) if replies else 200
         reply.status_code = now if isinstance(now, int) else 200
@@ -140,6 +141,11 @@ def test_a_list_with_holes_is_not_used(holdings, monkeypatch, bad):
     with pytest.raises(holdings.LookupStopped):
         holdings._cusips_to_tickers(CUSIPS)
     assert holdings._cusips_to_tickers(CUSIPS) == FOUND  # nothing wrong was remembered
+
+
+def test_a_security_nobody_knows_is_left_without_a_ticker(holdings, monkeypatch):
+    answers(holdings, monkeypatch, [[{'data': None}, {'warning': 'No identifier found.'}]])
+    assert holdings._cusips_to_tickers(['1', '2']) == {'1': None, '2': None}
 
 
 def test_lookups_stop_when_still_refused_or_out_of_time(holdings, monkeypatch):
@@ -179,21 +185,53 @@ def test_funds_share_one_lookup_at_a_time(holdings, monkeypatch):
     assert len(posts) == 1
 
 
-def test_one_refused_fund_does_not_cost_the_others(holdings, monkeypatch, tmp_path):
-    def nport(ticker):
-        if ticker == 'BAD':
-            raise TypeError('a reply nobody expected')
-        return {'AAA': 0.9}
+@pytest.fixture
+def run(holdings, monkeypatch, tmp_path):
+    """Run the whole script with made-up sources. Returns the two files it writes."""
+    def run(nport, yfinance=lambda t: None, sectors=lambda t: {}, existing=({}, {}), positions=('BAD', 'GOOD')):
+        files = tmp_path / 'holdings.json', tmp_path / 'sectors.json'
+        for file, old in zip(files, existing):
+            file.write_text(json.dumps(old))
+        monkeypatch.setattr(holdings, 'get_positions', lambda: list(positions))
+        monkeypatch.setattr(holdings, 'fetch_nport_holdings', nport)
+        monkeypatch.setattr(holdings, 'fetch_yfinance_holdings', yfinance)
+        monkeypatch.setattr(holdings, 'fetch_sector_weightings', sectors)
+        monkeypatch.setattr(holdings, 'HOLDINGS_OUTPUT', files[0])
+        monkeypatch.setattr(holdings, 'SECTORS_OUTPUT', files[1])
+        holdings.main()
+        return tuple(json.loads(f.read_text()) for f in files)
+    return run
 
-    monkeypatch.setattr(holdings, 'get_positions', lambda: ['BAD', 'GOOD'])
-    monkeypatch.setattr(holdings, 'fetch_nport_holdings', nport)
-    monkeypatch.setattr(holdings, 'fetch_yfinance_holdings', lambda ticker: None)
-    monkeypatch.setattr(holdings, 'fetch_sector_weightings', lambda ticker: {'tech': 1.0})
-    monkeypatch.setattr(holdings, 'HOLDINGS_OUTPUT', tmp_path / 'holdings.json')
-    monkeypatch.setattr(holdings, 'SECTORS_OUTPUT', tmp_path / 'sectors.json')
-    holdings.main()
-    assert json.loads((tmp_path / 'holdings.json').read_text()) == {'BAD': {}, 'GOOD': {'AAA': 0.9}}
-    assert set(json.loads((tmp_path / 'sectors.json').read_text())) == {'BAD', 'GOOD'}
+
+def good_only(ticker):
+    if ticker == 'BAD':
+        raise TypeError('a reply nobody expected')
+    return {'AAA': 0.9}
+
+
+def test_one_refused_fund_does_not_cost_the_others(run):
+    assert run(good_only, sectors=lambda t: {'tech': 1.0}) == (
+        {'BAD': {}, 'GOOD': {'AAA': 0.9}}, {'BAD': {'tech': 1.0}, 'GOOD': {'tech': 1.0}})
+
+
+def test_a_short_list_does_not_replace_a_full_one(run):
+    old = {'AAA': 0.3, 'BBB': 0.6}
+    found, sectors = run(good_only, yfinance=lambda t: {'AAA': 0.3}, existing=({'BAD': old, 'GOOD': old, 'SOLD': old}, {'BAD': {'tech': 1.0}}))
+    assert found == {'BAD': old, 'GOOD': {'AAA': 0.9}}
+    assert sectors['BAD'] == {'tech': 1.0}
+
+
+def test_a_full_list_counts_even_if_it_covers_less_than_before(run):
+    assert run(lambda t: {'NEW': 0.4}, existing=({'GOOD': {'OLD': 0.9}}, {}), positions=['GOOD'])[0] == {'GOOD': {'NEW': 0.4}}
+
+
+def test_the_order_changes_from_run_to_run(run):
+    names, orders = [f'F{n}' for n in range(30)], []
+    for _ in range(2):
+        orders.append([])
+        run(lambda t: orders[-1].append(t), positions=names)
+        assert sorted(orders[-1]) == sorted(names)
+    assert orders[0] != orders[1]
 
 
 def test_numbers_that_are_not_numbers_are_left_out(holdings, monkeypatch):

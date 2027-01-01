@@ -32,13 +32,6 @@ def _keep_known(new, old):
     return {k: old[k] if v in (None, {}) and old.get(k) else v for k, v in new.items()}
 
 
-def _keep_fuller(new, old):
-    """When the full list of a fund's holdings can't be had, the script finds only the largest few. Keep the fuller list."""
-    def covered(holdings):
-        return sum((holdings or {}).values())
-    return {k: old[k] if covered(v) < 0.7 * covered(old.get(k)) else v for k, v in _keep_known(new, old).items()}
-
-
 def refresh(path, scripts_dir=SCRIPTS_DIR):
     """Run every script. Returns (names of those that worked, names of those that failed)."""
     worked, failed = [], []
@@ -55,6 +48,9 @@ def refresh(path, scripts_dir=SCRIPTS_DIR):
             env = {**os.environ, 'ADVANCEDPF_DATA_DIR': data_dir, 'ADVANCEDPF_GENERATED_DIR': out_dir,
                    'ADVANCEDPF_MARKET_DB': os.path.abspath(path), 'HOME': tmp, 'XDG_CACHE_HOME': os.path.join(tmp, 'cache')}
             for script, outputs in SCRIPTS.items():
+                for name in outputs:  # what is known so far, for a script that can keep some of it
+                    with open(os.path.join(out_dir, name), 'w') as f:
+                        f.write(market.get_document(conn, name) or '{}')
                 try:
                     subprocess.run([sys.executable, os.path.join(scripts_dir, script)], env=env, check=True,
                                    timeout=SCRIPT_TIMEOUT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -64,8 +60,7 @@ def refresh(path, scripts_dir=SCRIPTS_DIR):
                             with open(out) as f:
                                 new = json.load(f)
                             old = json.loads(market.get_document(conn, name) or '{}')
-                            keep = _keep_fuller if name == 'position_holdings.json' else _keep_known
-                            market.set_document(conn, name, keep(new, old))
+                            market.set_document(conn, name, _keep_known(new, old))
                     worked.append(script)
                 except (subprocess.SubprocessError, OSError, ValueError):
                     failed.append(script)

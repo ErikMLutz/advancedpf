@@ -187,13 +187,18 @@ def test_refresh_stores_results_and_survives_failures(tmp_path, capfd):
     assert stored('position_info.json') == {'VTI': {'name': 'x'}}
 
 
-def test_a_short_list_of_holdings_does_not_replace_a_full_one():
-    full, top = {'AAA': 0.3, 'BBB': 0.6}, {'AAA': 0.3}
-    assert refresh._keep_fuller({'FUND': top}, {'FUND': full}) == {'FUND': full}
-    assert refresh._keep_fuller({'FUND': {}}, {'FUND': full}) == {'FUND': full}
-    assert refresh._keep_fuller({'FUND': full, 'NEW': top}, {'FUND': top}) == {'FUND': full, 'NEW': top}
-    changed = {'AAA': 0.5, 'CCC': 0.35}
-    assert refresh._keep_fuller({'FUND': changed}, {'FUND': full}) == {'FUND': changed}
+def test_a_script_gets_what_is_known_so_far(tmp_path):
+    path = str(tmp_path / 'market.db')
+    conn = market.connect(path)
+    market.set_tickers(conn, ['VTI'])
+    market.set_document(conn, 'position_holdings.json', {'VTI': {'AAA': 0.9}})
+    scripts = fake_scripts(tmp_path / 's', fetch_position_holdings="""
+import json
+f = out / 'position_holdings.json'
+f.write_text(json.dumps({'VTI': {**json.loads(f.read_text())['VTI'], 'BBB': 0.1}}))
+""")
+    refresh.refresh(path, scripts)
+    assert json.loads(market.get_document(conn, 'position_holdings.json')) == {'VTI': {'AAA': 0.9, 'BBB': 0.1}}
 
 
 def test_the_daily_refresh_waits_for_tickers(tmp_path, monkeypatch):
