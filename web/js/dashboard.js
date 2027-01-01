@@ -102,7 +102,7 @@ document.addEventListener('alpine:init', () => {
 
         // Overlay a centered "no data" label on a chart's container (created on demand,
         // toggled by `empty`). The container must be position:relative, as the budget ones are.
-        setNoData(canvasId, empty) {
+        setNoData(canvasId, empty, why = 'no data') {
             const canvas = document.getElementById(canvasId);
             if (!canvas?.parentElement) return;
             const id = `${canvasId}-nodata`;
@@ -110,11 +110,11 @@ document.addEventListener('alpine:init', () => {
             if (!el) {
                 el = document.createElement('div');
                 el.id = id;
-                el.textContent = 'no data';
                 el.className = 'font-light';
-                el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+                el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;';
                 canvas.parentElement.appendChild(el);
             }
+            el.textContent = why;
             el.style.color = this.theme.classified.textSubtle;
             el.style.display = empty ? 'flex' : 'none';
         },
@@ -759,7 +759,8 @@ document.addEventListener('alpine:init', () => {
                         window.budgetIncomeSankeyChart.destroy();
                         window.budgetIncomeSankeyChart = null;
                     }
-                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income);
+                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income, latestData
+                        ? 'waiting for the share prices your stock income needs. after an import this can take 15 minutes; then reload the page.' : undefined);
 
                     // Savings progress chart (empty rows just clears the chart)
                     const savingsRows = Object.entries(latestData?.savings?.by_category || {}).map(([category, item]) => ({

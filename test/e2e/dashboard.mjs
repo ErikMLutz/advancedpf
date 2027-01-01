@@ -6,6 +6,7 @@
 //   BASE_URL=http://127.0.0.1:8000 node test/e2e/dashboard.mjs   checks a server that is already running
 //
 // SCREENS=phone          run one screen only (desktop, phone)
+// BROWSER=webkit         run in Safari's engine (default chromium)
 // TODAY=2027-01-01       pretend it is this day (dev server only; default 2026-08-15, so runs are repeatable)
 // A server with encrypted data must have been filled by scripts/fill-mock-vault.mjs.
 //
@@ -15,7 +16,7 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { chromium } from 'playwright';
+import * as playwright from 'playwright';
 import { MOCK_RECOVERY_KEY } from '../../scripts/fill-mock-vault.mjs';
 import { ACCOUNTS, generate, writeDataset } from '../../scripts/generate-mock-data.mjs';
 import { REPO_ROOT } from '../js/helpers.mjs';
@@ -423,7 +424,7 @@ try {
             '--data-dir', mock, '--generated-dir', path.join(mock, 'web-data')], { stdio: ['ignore', 'ignore', 'ignore'] });
         await new Promise(r => setTimeout(r, 1000));
     }
-    browser = await chromium.launch();
+    browser = await playwright[process.env.BROWSER || 'chromium'].launch();
     for (const screen of screens) await clickThrough(browser, screen);
 } catch (e) {
     console.error(e);

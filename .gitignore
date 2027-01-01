@@ -4,7 +4,9 @@ web/data/
 .envrc
 node_modules/
 *.zip
-.claude/
+.claude/*
+!.claude/agents/
+!.claude/skills/
 mock-data/
 *.db
 *.db-wal

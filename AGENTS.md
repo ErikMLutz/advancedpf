@@ -4,7 +4,7 @@
 
 ## CRITICAL Rules
 
-- **Never commit unless explicitly instructed by the user**
+- **Every change goes through `.claude/skills/review-change`**: a branch, tests, separate reviewers, green checks. The owner has asked Claude to look after the code and its quality, including pushing, reviewing and merging. Product decisions, and anything that changes numbers they already see, stay with the owner
 - **Never read files in `data/`** — contains real financial data
 - Add new charts at the bottom of the relevant section by default
 - Use lowercase for all UI-facing text (chart labels, legend entries, axis ticks, tooltips) — exception: top-level section headers (e.g. "Net Worth", "Cash Flow", "Savings", "Taxes")
@@ -19,6 +19,10 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
 - `just test-browser` — clicks through the dashboard on mock data in Chromium (years, positions views, settings, themes), on a desktop and a phone-sized screen, and saves a screenshot of every step to `screenshots/` (needs Playwright). Look at the screenshots after a visual change: the test catches blank charts and things off the side of the screen, not ugly ones. When you add a control or chart, add it to `test/e2e/dashboard.mjs`. CI runs it against the dev server and the container, and keeps the screenshots as artifacts.
   - It also fails if an account name or amount leaves the page: in a request, the console or browser storage. Never log real values, not even while debugging.
   - `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
+- `node test/harness.mjs --help` — use the hosted app by hand on mock data, in situations such as `no-prices` (right after an import), in Chromium or WebKit (Safari's engine). It saves screenshots and a report of what each chart shows. `--check` runs them all. When a bug needed a situation that isn't there, add it to `SCENARIOS`.
+- `just check` — everything above except Docker, before a pull request.
+- `test/js/handWorked.test.mjs` — money calculations against answers worked out by hand. Add a case for every calculation you touch, with the expected number worked out first. Tests marked `todo` are known bugs.
+- `just test-live` — asks the real market data services about public example funds. CI does this weekly and when the fetch scripts change, since offline tests can't notice a service changing its rules.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/private.py` — the private database (`private.db`): files the browser encrypted, which the server can't open. Every save adds a version; nothing is removed. A new data file must be added to `DOCUMENTS` there and to `web/js/importFolder.js`.
 - `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, `/vault`, `/documents`, `/tickers` and `/data/*.json`. `just serve-mock-db` runs it on encrypted mock data and prints the public mock recovery key. A new market data file must be added to `DOCUMENTS` in `market.py`, or the server won't serve it. Logs must never contain amounts, account names or tickers.
@@ -115,7 +119,7 @@ Both provide:
 - **computeValueOverLast12Months(sources)**: Combines sources, YoY comparison, 6-month rolling avg
 - **computeSavingsAllocation(rows, manifest)**: Splits positive (savings) from negative (withdrawals) rows *before* aggregation. Returns `{ years, datasets, withdrawals }`.
 - **computeAssetAllocation(sources, manifest)**: Asset breakdown by category for current month
-- **computePortfolioPerformance(sources, manifest, savingsRows)**: Estimated yearly rate of return per investment category. Formula: (end − start − contributions) / |start|.
+- **computePortfolioPerformance(sources, manifest, savingsRows)**: Estimated yearly rate of return per investment category. Formula: (end − start − contributions) / |average of start and end|.
 - **computeRetirementGrowth(sources, manifest, savingsRows)**: Cumulative contributions vs. total balance over time for retirement accounts.
 - **computeRetirementTaxAllocation(sources, manifest)**: Current retirement account balances grouped by tax treatment (roth/traditional/hsa).
 - **computeAccountsTable(sources, manifest, rawPositions)**: Current-month balance per account with metadata for the accounts table view.
@@ -165,7 +169,7 @@ Both provide:
 
 ### Performance
 - **net worth growth** (`netWorthGrowthChart`): Line chart, YoY % change by month + dashed 12-month moving avg. Starts 1 year after earliest net worth data.
-- **portfolio performance** (`portfolioPerformanceChart`): Grouped bar chart by year. Estimated rate of return for `retirement securities`, `investment property`, `securities` vs. S&P 500 benchmark line. Formula: (end − start − contributions) / |start|. Investment property netted against linked debt.
+- **portfolio performance** (`portfolioPerformanceChart`): Grouped bar chart by year. Estimated rate of return for `retirement securities`, `investment property`, `securities` vs. S&P 500 benchmark line. Formula: (end − start − contributions) / |average of start and end|. Investment property netted against linked debt.
 
 ### Retirement
 - **growth** (`retirementGrowthChart`): Stacked area line chart showing cumulative contributions vs. total retirement balance over time.
