@@ -24,6 +24,7 @@ document.addEventListener('alpine:init', () => {
             classified: { ..._initial.classified }
         },
         settingsOpen: false,
+        usesVault: false,
         printMode: false,
         loading: true,
         loadingProgress: 0,
@@ -147,6 +148,12 @@ document.addEventListener('alpine:init', () => {
             };
             syncBgColor(this.backgroundColor);
             this.$watch('backgroundColor', syncBgColor);
+
+            await dataSource.ready; // on the server, the data has to be unlocked first
+            this.usesVault = dataSource.mode === 'vault';
+            const settings = await readPrivateSettings();
+            this.plApiKey = settings.plApiKey || '';
+            this.plTodayMeta = settings.plTodayMeta || null;
 
             await this.loadData();
             this.renderCharts();
@@ -391,10 +398,8 @@ document.addEventListener('alpine:init', () => {
 
                 // Budget: budget.yaml, plus the share prices its stock income depends on
                 try {
-                    const budgetConfig = await cached('budgetConfig', async () => {
-                        const r = await fetch(`${CONFIG.dataPaths.budgetConfig}?t=${Date.now()}`);
-                        return r.ok ? jsyaml.load(await r.text()) : null;
-                    }).catch(() => null);
+                    const budgetConfig = await cached('budgetConfig', async () =>
+                        jsyaml.load(await readDataFile(CONFIG.dataPaths.budgetConfig))).catch(() => null);
                     const budgetIncome = await cached('budgetIncome', async () => {
                         const prices = Object.fromEntries(await Promise.all(stockIncomeTickers(budgetConfig).map(async ticker =>
                             [ticker, await cachedJson(`${CONFIG.dataPaths.prices}${encodeURIComponent(ticker)}.json`).catch(() => null)])));
@@ -1032,8 +1037,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         // ProjectionLab sync state
-        plApiKey: localStorage.getItem('pl_api_key') || '',
-        plTodayMeta: JSON.parse(localStorage.getItem('pl_today_meta') || 'null'),
+        plApiKey: '',
+        plTodayMeta: null,
         plPastedMeta: '',
         plCurrentSnippet: '',
         plHistoricalSnippet: '',
@@ -1056,15 +1061,20 @@ document.addEventListener('alpine:init', () => {
             ].join('\n');
         },
 
+        plSave() {
+            savePrivateSettings({ plApiKey: this.plApiKey, plTodayMeta: this.plTodayMeta && JSON.parse(JSON.stringify(this.plTodayMeta)) })
+                .catch(e => alert(`could not save: ${e.message}`));
+        },
+
         plSaveApiKey() {
-            localStorage.setItem('pl_api_key', this.plApiKey);
+            this.plSave();
         },
 
         plSaveMeta() {
             try {
                 const parsed = JSON.parse(this.plPastedMeta);
                 this.plTodayMeta = parsed;
-                localStorage.setItem('pl_today_meta', JSON.stringify(parsed));
+                this.plSave();
                 this.plPastedMeta = '';
             } catch(e) {
                 alert('invalid json — paste the raw console output from the discovery snippet');
@@ -1073,7 +1083,7 @@ document.addEventListener('alpine:init', () => {
 
         plResetMeta() {
             this.plTodayMeta = null;
-            localStorage.removeItem('pl_today_meta');
+            this.plSave();
         },
 
         plCopyToClipboard(text, field) {

@@ -21,11 +21,18 @@ serve-mock port="8000":
     node scripts/generate-mock-data.mjs --out mock-data
     python3 scripts/serve.py {{port}} --data-dir mock-data --generated-dir mock-data/web-data
 
-# Serve the dashboard on mock data from a database, as the hosted app does
+# Serve the dashboard on encrypted mock data, as the hosted app does
 serve-mock-db port="8000":
+    #!/usr/bin/env bash
+    set -e
     node scripts/generate-mock-data.mjs --out mock-data
-    PYTHONPATH=server python3 -m advancedpf_server import --db mock-data/mock.db --from mock-data --generated mock-data/web-data --replace
-    PYTHONPATH=server python3 -m advancedpf_server serve --db mock-data/mock.db --port {{port}} --no-sign-in
+    rm -f mock-data/private.db mock-data/market.db
+    export PYTHONPATH=server
+    python3 -m advancedpf_server market-data --market-db mock-data/market.db --from mock-data/web-data
+    python3 -m advancedpf_server serve --db mock-data/private.db --port {{port}} --no-sign-in --mock &
+    trap 'kill %1' EXIT
+    node scripts/fill-mock-vault.mjs http://localhost:{{port}} mock-data
+    wait
 
 # Build the container image and check it on mock data (needs Docker)
 test-image:
@@ -45,6 +52,7 @@ test:
 test-browser:
     node test/e2e/dashboard.mjs
     node test/e2e/passkey.mjs
+    node test/e2e/vault.mjs
 
 # Update the libraries and styles in web/vendor/ (after a version change, or a newly used Tailwind class)
 libraries:

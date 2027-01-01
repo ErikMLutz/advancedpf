@@ -1,13 +1,13 @@
-"""The web server: the dashboard, with its data read from the database.
+"""The web server: the dashboard, and the two databases behind it.
 
-Read-only: it answers GET and HEAD, and its database connection refuses writes.
-Only the names listed here are served as data, so nothing else in the database
-can be reached by guessing a path.
+  /                 the dashboard (web/)
+  /vault            the locked keys. GET, and POST to save a new version
+  /documents        the encrypted data files. GET, and POST to save new versions
+  /tickers          POST the ticker symbols to look up
+  /data/*.json      market data, and prices/TICKER.json
+  /healthz          200 when the databases can be read; needs no sign-in, returns no data
 
-  /              the dashboard (web/)
-  /realdata/*    the CSV and YAML files the dashboard reads, made from the database
-  /data/*.json   market data, and prices/TICKER.json, from the market database
-  /healthz       200 when the database can be read; needs no sign-in, returns no data
+The server can't read the private data: see private.py.
 """
 import http.server
 import json
@@ -17,62 +17,55 @@ import sys
 import threading
 import urllib.parse
 
-from . import db, exporter, market
-from .files import CSV_FILES
+from . import market, private
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WEB_DIR = os.path.join(ROOT, 'web')
-
-
-def market_path_for(path):
-    """The market database sits next to the private one unless told otherwise."""
-    return os.path.join(os.path.dirname(os.path.abspath(path)), 'market.db')
+LARGEST_SAVE = 50 * 1024 * 1024
 
 
 class Store:
-    """One read-only connection to each database, shared by the request threads.
+    """Both databases, shared by the request threads.
 
-    Shared because opening an encrypted database is slow on purpose (key derivation).
+    mock: the data is fictional. Responses say so, and its tickers are never looked up.
+    on_new_tickers: called when the list of tickers changed.
     """
 
-    def __init__(self, path, key=None, market_path=None):
-        self._lock = threading.Lock()
-        self._conn = db.connect(path, key=key, check_same_thread=False)
-        self._market = market.connect(market_path or market_path_for(path), check_same_thread=False)
-        for conn in (self._conn, self._market):
-            conn.execute('PRAGMA query_only = ON')
-
-    def _read(self, fn, *args):
-        with self._lock:
-            return fn(self._conn, *args)
+    def __init__(self, path, market_path, mock=False, on_new_tickers=None):
+        self.private = private.PrivateStore(path)
+        self.mock = mock
+        self._on_new_tickers = on_new_tickers
+        self._market_lock = threading.Lock()
+        self._market = market.connect(market_path, check_same_thread=False)
 
     def check(self):
-        self._read(lambda c: c.execute('SELECT 1 FROM accounts LIMIT 1').fetchone())
+        self.private.check()
+        with self._market_lock:
+            self._market.execute('SELECT 1 FROM tickers LIMIT 1').fetchone()
 
-    def is_mock(self):
-        return self._read(db.is_mock)
-
-    def realdata(self, name):
-        """The file's text, or None if it's unknown or was never imported."""
-        if name in CSV_FILES:
-            return self._read(lambda c: exporter.export_csv(c, name) if exporter.has_csv(c, name) else None)
-        if name == 'manifest.yaml':
-            return self._read(lambda c: None if db.is_empty(c) else exporter.export_manifest(c))
-        if name == 'budget.yaml':
-            return self._read(exporter.export_budget)
-        return None
-
-    def generated(self, name):
+    def market_data(self, name):
+        """The file's text, or None."""
         folder, _, file = name.rpartition('/')
-        with self._lock:
+        with self._market_lock:
             if folder == 'prices' and file.endswith('.json'):
                 prices = market.get_prices(self._market, file.removesuffix('.json'))
                 return json.dumps(prices) if prices else None
             return market.get_document(self._market, name)
 
+    def set_tickers(self, tickers):
+        if not isinstance(tickers, list) or len(tickers) > 1000:
+            raise private.Refused
+        tickers = sorted({t for t in tickers if market.is_ticker(t)})
+        with self._market_lock:
+            if tickers == market.get_tickers(self._market):
+                return
+            market.set_tickers(self._market, tickers)
+        if self._on_new_tickers:
+            self._on_new_tickers()
+
     def close(self):
-        with self._lock:
-            self._conn.close()
+        self.private.close()
+        with self._market_lock:
             self._market.close()
 
 
@@ -97,40 +90,69 @@ def make_handler(store, web_dir, require_group):
         timeout = 30
 
         def do_GET(self):
-            path = urllib.parse.unquote(self.path.split('?', 1)[0].split('#', 1)[0])
-            try:
-                if path == '/healthz':
-                    store.check()
-                    return self._send(200, b'ok\n', 'text/plain')
-                if not self._signed_in():
-                    return self._send(403, b'sign-in required\n', 'text/plain')
-                self._route(path)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            except Exception as exc:
-                # The type only: messages could quote data.
-                print(f'error: {type(exc).__name__} while serving a request', file=sys.stderr)
-                self._send(500, b'server error\n', 'text/plain')
+            self._answer(self._get)
 
         do_HEAD = do_GET
 
-        def _route(self, path):
-            _, _, rest = path.partition('/')
-            folder, _, name = rest.partition('/')
-            if folder in ('realdata', 'data'):
-                text = store.realdata(name) if folder == 'realdata' else store.generated(name)
-                if text is None:
-                    return self._send(404, b'not found\n', 'text/plain')
-                kind = {'.csv': 'text/csv', '.json': 'application/json'}.get(os.path.splitext(name)[1], 'text/yaml')
-                headers = {'X-AdvancedPF-Data': 'mock'} if store.is_mock() else {}
-                return self._send(200, text.encode(), kind + '; charset=utf-8', headers)
+        def do_POST(self):
+            self._answer(self._post)
+
+        def _answer(self, route):
+            path = urllib.parse.unquote(self.path.split('?', 1)[0].split('#', 1)[0])
+            try:
+                if path == '/healthz' and route == self._get:
+                    store.check()
+                    return self._send(200, b'ok\n', 'text/plain')
+                if not self._signed_in():
+                    return self._refuse(403, 'sign-in required')
+                route(path)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                self.close_connection = True
+            except private.Conflict:
+                self._refuse(409, 'a newer version was saved already')
+            except (private.Refused, ValueError, RecursionError):
+                self._refuse(400, 'not a valid request')
+            except Exception as exc:
+                # The type only: messages could quote data.
+                print(f'error: {type(exc).__name__} while serving a request', file=sys.stderr)
+                self._refuse(500, 'server error')
+
+        def _get(self, path):
+            if path == '/vault':
+                version, content = store.private.vault()
+                return self._json(f'{{"version": {version}, "vault": {content or "null"}}}')
+            if path == '/documents':
+                return self._json(json.dumps(store.private.documents()))
+            if path.startswith('/data/'):
+                text = store.market_data(path.removeprefix('/data/'))
+                return self._json(text) if text is not None else self._refuse(404, 'not found')
             full = _static_file(web_dir, path)
             if full is None:
-                return self._send(404, b'not found\n', 'text/plain')
+                return self._refuse(404, 'not found')
             with open(full, 'rb') as f:
                 body = f.read()
-            kind = mimetypes.guess_type(full)[0] or 'application/octet-stream'
-            self._send(200, body, kind, {'Cache-Control': 'no-cache'})
+            self._send(200, body, mimetypes.guess_type(full)[0] or 'application/octet-stream', {'Cache-Control': 'no-cache'})
+
+        def _post(self, path):
+            # A page on another site can make the browser send a request here with the sign-in cookie,
+            # but it can't add this header.
+            if self.headers.get('X-AdvancedPF') != '1':
+                return self._refuse(403, 'only the dashboard can save')
+            if path not in ('/vault', '/documents', '/tickers'):
+                return self._refuse(404, 'not found')
+            size = int(self.headers.get('Content-Length') or -1)
+            if not 0 < size <= LARGEST_SAVE:
+                return self._refuse(413, 'too large, or no size given')
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                raise private.Refused
+            if path == '/vault':
+                store.private.save_vault(body.get('version'), body.get('vault'), json.dumps(body.get('vault')))
+            elif path == '/documents':
+                store.private.save_documents(body.get('documents'))
+            else:
+                store.set_tickers(body.get('tickers'))
+            self._json('{"ok": true}')
 
         def _signed_in(self):
             """Second check behind the sign-in gate, so a proxy mistake doesn't open the app."""
@@ -141,6 +163,12 @@ def make_handler(store, web_dir, require_group):
             if len(users) != 1 or not users[0].strip() or len(groups) != 1:
                 return False
             return require_group in [g.strip() for g in groups[0].split(',')]
+
+        def _json(self, text):
+            self._send(200, text.encode(), 'application/json', {'X-AdvancedPF-Data': 'mock'} if store.mock else None)
+
+        def _refuse(self, status, reason):
+            self._send(status, f'{reason}\n'.encode(), 'text/plain')
 
         def _send(self, status, body, content_type, headers=None):
             self.send_response(status)
@@ -162,7 +190,7 @@ def make_handler(store, web_dir, require_group):
             if self.path == '/healthz':
                 return
             # The log names no tickers
-            path = '/data/prices/...' if 'prices' in self.path else self.path
+            path = '/data/prices/...' if 'prices' in urllib.parse.unquote(self.path) else self.path
             self.log_message('"%s %s" %s', self.command, path, int(code))
 
     return Handler

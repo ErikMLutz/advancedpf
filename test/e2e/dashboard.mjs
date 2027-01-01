@@ -7,6 +7,8 @@
 //
 // SCREENS=phone          run one screen only (desktop, phone)
 // TODAY=2027-01-01       pretend it is this day (dev server only; default 2026-08-15, so runs are repeatable)
+// A server with encrypted data must have been filled by scripts/fill-mock-vault.mjs.
+//
 // EXTRA_HEADERS='{...}'  headers to send to the server only, such as the ones the sign-in gate adds
 import assert from 'assert/strict';
 import { spawn } from 'child_process';
@@ -14,6 +16,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { chromium } from 'playwright';
+import { MOCK_RECOVERY_KEY } from '../../scripts/fill-mock-vault.mjs';
 import { ACCOUNTS, generate, writeDataset } from '../../scripts/generate-mock-data.mjs';
 import { REPO_ROOT } from '../js/helpers.mjs';
 
@@ -125,12 +128,18 @@ async function watchForLeaks(context) {
         const parts = privateParts(text);
         if (parts.length) found.push(`${where} holds private data: ${parts.join(', ')}`);
     };
-    // A request can only ask for a file: no other site, no body, nothing in the address but the cache-busting time.
+    // A request can only go to this server, with nothing in the address but the cache-busting time. The only things
+    // sent are encrypted files and ticker symbols (test/e2e/vault.mjs looks at those more closely).
     context.on('request', (r) => {
         const url = new URL(r.url());
         if (['data:', 'blob:'].includes(url.protocol)) return;
         if (url.origin !== new URL(baseUrl).origin) found.push(`a request to another site: ${url.origin}`);
-        if (r.method() !== 'GET' || r.postData()) found.push(`the page sent something: ${r.method()} ${url.pathname}`);
+        const sent = r.postData() ?? '';
+        if (r.method() === 'POST' && url.pathname === '/tickers') {
+            if (!/^\{"tickers":\[("[A-Z0-9.^=-]{1,15}",?)*\]\}$/.test(sent)) found.push('something other than tickers was sent as tickers');
+        } else if (r.method() === 'POST' && url.pathname === '/documents') {
+            check('a file sent', sent.replace(/"(nonce|data)":"[A-Za-z0-9+/=]+"/g, ''));
+        } else if (r.method() !== 'GET' || sent) found.push(`the page sent something: ${r.method()} ${url.pathname}`);
         if (!/^(\?t=\d+)?$/.test(url.search)) found.push(`unexpected text in an address: ${url.pathname}${url.search}`);
         check('an address', decodeURIComponent(r.url()));
     });
@@ -161,7 +170,8 @@ async function clickThrough(browser, screen) {
     page.on('pageerror', e => errors.push(`page error: ${e.message}`));
     // "Failed to load resource" has no address in it; the two listeners below say which file it was.
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`console: ${m.text()}`); });
-    page.on('response', r => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) errors.push(`${r.status()} for ${r.url()}`); });
+    // /vault is how the page finds out whether the data is encrypted; the local server has none.
+    page.on('response', r => { if (r.status() >= 400 && !/\/(favicon\.ico|vault)$/.test(r.url())) errors.push(`${r.status()} for ${r.url()}`); });
     page.on('requestfailed', r => errors.push(`could not load ${r.url()}`));
 
     let count = 0;
@@ -192,11 +202,20 @@ async function clickThrough(browser, screen) {
     };
     const headline = () => page.getByRole('heading', { name: /^Net Worth/ }).innerText();
 
-    let thisYear, years, firstHeadline;
+    let thisYear, years, firstHeadline, encrypted;
 
     await step('load', async () => {
-        const data = page.waitForResponse(r => r.url().includes('/realdata/cash.csv'));
+        const data = page.waitForResponse(r => /\/(realdata\/cash\.csv|documents)(\?|$)/.test(r.url()));
+        data.catch(() => {}); // reported below, unless something else fails first
         await page.goto(`${baseUrl}/`);
+        await page.waitForFunction(() => dataSource.mode);
+        encrypted = await page.evaluate(() => dataSource.mode === 'vault');
+        if (encrypted) {
+            await page.getByRole('button', { name: 'use the recovery key' }).click();
+            await page.getByRole('textbox', { name: 'recovery key' }).fill(MOCK_RECOVERY_KEY);
+            await page.getByRole('button', { name: 'open', exact: true }).click();
+            await page.getByRole('button', { name: 'not now' }).click();
+        }
         assert.equal((await data).headers()['x-advancedpf-data'], 'mock', 'the server did not say it is serving mock data');
         await expectDrawn(page, [...CHARTS, ...BUDGET_CHARTS, 'positionsSingleChart']);
         await page.getByText('Loading Financial Data').waitFor({ state: 'hidden' });
@@ -338,6 +357,12 @@ async function clickThrough(browser, screen) {
     });
     await step('settings projectionlab', async () => {
         await openSettings('ProjectionLab');
+        await expectFitsScreen(page);
+        await expectSettingsFit(page);
+    });
+
+    if (encrypted) await step('settings data', async () => {
+        await openSettings('Data');
         await expectFitsScreen(page);
         await expectSettingsFit(page);
     });

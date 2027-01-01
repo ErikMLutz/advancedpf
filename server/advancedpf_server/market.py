@@ -9,8 +9,10 @@ only has to ask for the days since the last one. (Yahoo rewrites its history aft
 split; that is undone here, see `as_traded`.)
 """
 import datetime as dt
+import glob
 import json
 import math
+import os
 import re
 import sqlite3
 
@@ -158,3 +160,18 @@ def fetch_yahoo(ticker, first_day):
     df = yfinance.Ticker(ticker).history(start=first_day, end=end.isoformat(), auto_adjust=False, actions=True)
     return [(day.strftime('%Y-%m-%d'), float(close), float(split))
             for day, close, split in zip(df.index, df['Close'], df['Stock Splits'])]
+
+
+def load_folder(conn, folder):
+    """Store market data files, as the mock data generator writes them. Returns how many."""
+    paths = [os.path.join(folder, name) for name in DOCUMENTS]
+    paths = [p for p in paths if os.path.exists(p)] + sorted(glob.glob(os.path.join(folder, 'prices', '*.json')))
+    for path in paths:
+        name = os.path.basename(path)
+        with open(path) as f:
+            content = json.load(f)
+        if name in DOCUMENTS:
+            set_document(conn, name, content)
+        else:
+            set_prices(conn, name.removesuffix('.json'), content)
+    return len(paths)

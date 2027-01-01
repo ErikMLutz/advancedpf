@@ -1,18 +1,22 @@
 # AdvancedPF server
 
-The database and web server for running AdvancedPF as a web app.
+The web server for running AdvancedPF as a web app. The data is encrypted in the browser with a passkey, so this server, its database and its backups can't be read by anyone who has only them.
 
-- `advancedpf_server/schema.sql` — tables that mirror today's CSV/YAML files, so the import is lossless. Unknown columns are kept in `extra_json`.
-- `python -m advancedpf_server import --db FILE --from FOLDER` — one-time import of a data folder. All or nothing; refuses to overwrite a database that has data unless `--replace` is given. Prints counts and problems only, never amounts or account names. `--generated FOLDER` also puts market data JSON in the market database.
-- `python -m advancedpf_server export --db FILE --to FOLDER` — writes the database back out in the exact formats the dashboard reads.
-- `python -m advancedpf_server stats --db FILE` — row counts.
-- `python -m advancedpf_server serve --db FILE (--require-group GROUP | --no-sign-in)` — the web server. It serves `web/`, and answers `/realdata/*` and `/data/*.json` from the database. Read-only.
-- `python -m advancedpf_server refresh --db FILE` — fetch market data once, by running `scripts/fetch-*.py`. The scripts get only ticker symbols. `serve --refresh-hours 24` does this daily, and only the days since the last run are fetched.
-- `--key-file FILE` opens a SQLCipher-encrypted database (needs the `sqlcipher3` package). The key is read from a file, never from the command line.
+- `private.db` holds the encrypted files and the locked keys. Every save adds a version and none is removed. It shows file names, sizes and save times, and nothing else.
+- `market.db` is readable: ticker symbols, daily prices and fund details. Nothing private is in it.
 
-Market data is kept apart, in a readable `market.db` next to the private database (or `--market-db FILE`). It holds ticker symbols, daily prices and fund details, and nothing private.
+Commands (`python -m advancedpf_server COMMAND`, from `server/` or with `PYTHONPATH=server`):
 
-Run from the `server/` folder, or with `PYTHONPATH=server`. Tests: `python3 -m pytest test/py` from the repository root, on mock data.
+- `serve --db private.db (--require-group GROUP | --no-sign-in)` runs the server. `--refresh-hours 24` fetches market data daily, and only the days since the last run. `--mock` says the data is fictional.
+- `stats --db private.db` shows how many files and versions are stored.
+- `refresh --market-db market.db` fetches market data once, by running `scripts/fetch-*.py`, which get only ticker symbols.
+- `market-data --market-db market.db --from FOLDER` loads market data files (mock data).
+
+## First use
+
+Open the app, create a passkey, save the recovery key, and pick the data folder. The page checks the files, encrypts them and saves them. Passkeys belong to one web address, so settle on the address first. Losing every passkey and the recovery key means losing the data.
+
+Data is locked again after a reload or 15 minutes without use.
 
 ## Sign-in check
 
@@ -22,13 +26,13 @@ There is no default: `serve` refuses to start until it's told which group to req
 
 ## Container
 
-`Dockerfile` builds the image; it holds code only, and the database is mounted at `/db`. CI builds and tests it on every pull request and publishes it to `ghcr.io` after a merge to `main` (`latest` and `sha-<commit>`).
+`Dockerfile` builds the image; it holds code only, and the databases are mounted at `/db`. CI builds and tests it on every pull request and publishes it to `ghcr.io` after a merge to `main` (`latest` and `sha-<commit>`).
 
 ```yaml
 services:
   advancedpf:
     image: ghcr.io/OWNER/advancedpf:sha-COMMIT
-    command: serve --db /db/advancedpf.db --key-file /run/key --host 0.0.0.0 --require-group private --refresh-hours 24
+    command: serve --db /db/private.db --host 0.0.0.0 --require-group private --refresh-hours 24
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]          # market data is prepared here, in memory
@@ -36,7 +40,6 @@ services:
     security_opt: [no-new-privileges:true]
     volumes:
       - ./db:/db           # owned by uid 1000
-      - KEY_FILE:/run/key:ro
 ```
 
 Try it locally: `just serve-mock-db` (no Docker), or `just test-image`.

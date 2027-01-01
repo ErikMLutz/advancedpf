@@ -140,16 +140,15 @@ async function openSlot(vault, slotId, secret) {
 }
 
 /**
- * Make a new vault.
+ * Make a new vault. (`recoverySecret` is for the mock vault, whose recovery key is public.)
  * @param {{id: string, secret: Uint8Array}} passkey - from unlockPasskey()
  * @returns {Promise<{vault: Object, recoveryKey: string}>} vault is safe to store on the server;
  *   recoveryKey must be shown to the owner once and never stored with it
  */
-async function createVault(passkey) {
+async function createVault(passkey, recoverySecret = randomBytes(32)) {
     const id = toBase64(randomBytes(16));
     const rawDataKey = randomBytes(32);
     const dataKey = await importDataKey(rawDataKey);
-    const recoverySecret = randomBytes(32);
 
     const inbox = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
     const inboxPublic = new Uint8Array(await crypto.subtle.exportKey('raw', inbox.publicKey));

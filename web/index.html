@@ -22,6 +22,11 @@
 
     <!-- Configuration and Data -->
     <script src="js/config.js"></script>
+    <script src="js/vault.js"></script>
+    <script src="js/passkey.js"></script>
+    <script src="js/dataSource.js"></script>
+    <script src="js/importFolder.js"></script>
+    <script src="js/unlock.js"></script>
     <script src="js/dataLoader.js"></script>
     <script src="js/dataProcessing.js"></script>
     <script src="js/stockIncome.js"></script>
@@ -76,6 +81,89 @@
                     <div class="h-full rounded-full"
                          :style="`width: ${Math.floor(loadingProgress)}%; background-color: ${theme ? theme.classified.accent : '#4e79a7'};`">
                     </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Unlock Screen: covers the page until the data is unlocked (js/unlock.js).
+             Styles are objects, because a style string would undo x-show when the theme changes. -->
+        <div x-data="unlockScreen"
+             x-show="!['connecting', 'done'].includes(step) || error"
+             x-cloak
+             class="fixed inset-0 z-50 overflow-y-auto"
+             :style="{ backgroundColor, color: textColor }">
+            <div class="min-h-screen max-w-md mx-auto px-8 py-16 flex flex-col justify-center space-y-6">
+                <div>
+                    <h1 class="text-4xl font-light">AdvancedPF</h1>
+                    <p x-show="isMock" class="text-sm font-light opacity-70">mock data</p>
+                </div>
+
+                <div x-show="step === 'locked'" class="space-y-6">
+                    <button @click="unlock()" :disabled="busy"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">unlock</button>
+                    <button @click="error = ''; step = 'recover'" class="block text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity">use the recovery key</button>
+                </div>
+
+                <div x-show="step === 'new'" class="space-y-6">
+                    <p class="font-light">your data is encrypted in this browser before it is saved. this passkey is what opens it, so save it in 1password.</p>
+                    <button @click="create()" :disabled="busy"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">create passkey</button>
+                </div>
+
+                <div x-show="step === 'confirm'" class="space-y-6">
+                    <p class="font-light">the passkey is saved. use it once to finish.</p>
+                    <button @click="confirm()" :disabled="busy"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">use passkey</button>
+                </div>
+
+                <div x-show="step === 'recovery'" class="space-y-6">
+                    <p class="font-light">this is your recovery key. it opens your data if you lose the passkey, and it is shown only now. save it in 1password, and keep another copy outside it.</p>
+                    <p id="recovery-key" class="font-mono text-lg break-words p-4 rounded"
+                       :style="`background-color: ${theme.classified.backgroundAlt};`" x-text="recoveryKey"></p>
+                    <button @click="navigator.clipboard.writeText(recoveryKey)" class="block text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity">copy</button>
+                    <label class="flex items-center gap-3 font-light">
+                        <input type="checkbox" x-model="recoverySaved"> i saved the recovery key
+                    </label>
+                    <button @click="finishSetup()" :disabled="busy || !recoverySaved"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">continue</button>
+                </div>
+
+                <div x-show="step === 'recover'" class="space-y-6">
+                    <label class="block font-light">recovery key
+                        <textarea x-model="typedKey" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                                  class="mt-2 w-full font-mono p-3 rounded outline-none"
+                                  :style="`background-color: ${theme.classified.backgroundAlt}; color: ${textColor};`"></textarea>
+                    </label>
+                    <button @click="recover()" :disabled="busy"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">open</button>
+                    <button @click="error = ''; typedKey = ''; step = 'locked'" class="block text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity">back</button>
+                </div>
+
+                <div x-show="step === 'replace'" class="space-y-6">
+                    <p class="font-light">your data is open. save a new passkey, so you don't need the recovery key next time.</p>
+                    <button @click="replacePasskey()" :disabled="busy"
+                            class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">create passkey</button>
+                    <button @click="next()" class="block text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity">not now</button>
+                </div>
+
+                <div x-show="step === 'import'" class="space-y-6">
+                    <p class="font-light">pick your data folder. the files are checked and encrypted here, and only then saved.</p>
+                    <label class="inline-block cursor-pointer" :class="busy && 'pointer-events-none'">
+                        <span class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                            :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">pick folder</span>
+                        <input type="file" id="import-folder" webkitdirectory multiple class="sr-only" @change="importFiles($event)">
+                    </label>
+                </div>
+
+                <div x-show="error" role="alert" class="font-light space-y-1">
+                    <p x-text="error"></p>
+                    <template x-for="problem in problems"><p class="text-sm" x-text="problem"></p></template>
                 </div>
             </div>
         </div>
@@ -163,6 +251,12 @@
                                         :class="activeTab === 'projectionlab' ? 'border-b-2' : ''"
                                         class="pb-3 px-2 text-lg font-light transition-colors">
                                     ProjectionLab
+                                </button>
+                                <button x-show="usesVault" @click="activeTab = 'data'"
+                                        :style="activeTab === 'data' ? `color: ${theme.classified.text}; border-color: ${theme.classified.accent};` : `color: ${theme.classified.textSubtle};`"
+                                        :class="activeTab === 'data' ? 'border-b-2' : ''"
+                                        class="pb-3 px-2 text-lg font-light transition-colors">
+                                    Data
                                 </button>
                             </div>
 
@@ -741,6 +835,40 @@
                                 </div><!-- End theme details -->
                             </div><!-- End mt-8 wrapper -->
                                 </div><!-- End theme tab -->
+
+                                <!-- Data Tab: only on the hosted server, where the data is encrypted -->
+                                <div x-show="activeTab === 'data'" x-data="dataSettings">
+                                    <div class="space-y-6">
+                                        <div class="flex items-center justify-between gap-4">
+                                            <div>
+                                                <div class="font-light">Update from a folder</div>
+                                                <div class="text-sm opacity-70">Check, encrypt and save your data files again</div>
+                                            </div>
+                                            <label class="cursor-pointer">
+                                                <span class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap" :style="`border-color: ${theme.classified.backgroundAlt};`">pick folder</span>
+                                                <input type="file" id="update-folder" webkitdirectory multiple class="sr-only" @change="importFiles($event)">
+                                            </label>
+                                        </div>
+                                        <div class="flex items-center justify-between gap-4">
+                                            <div>
+                                                <div class="font-light">Add a passkey</div>
+                                                <div class="text-sm opacity-70">Such as one saved in another app, as a spare</div>
+                                            </div>
+                                            <button @click="addPasskey()" x-text="addStep" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap" :style="`border-color: ${theme.classified.backgroundAlt};`"></button>
+                                        </div>
+                                        <div class="flex items-center justify-between gap-4">
+                                            <div>
+                                                <div class="font-light">Lock</div>
+                                                <div class="text-sm opacity-70">Also happens after 15 minutes without use</div>
+                                            </div>
+                                            <button @click="lock()" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap" :style="`border-color: ${theme.classified.backgroundAlt};`">lock now</button>
+                                        </div>
+                                        <div x-show="message" role="status" class="font-light space-y-1">
+                                            <p x-text="message"></p>
+                                            <template x-for="problem in problems"><p class="text-sm opacity-70" x-text="problem"></p></template>
+                                        </div>
+                                    </div>
+                                </div>
 
                                 <!-- ProjectionLab Tab -->
                                 <div x-show="activeTab === 'projectionlab'">

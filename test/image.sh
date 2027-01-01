@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Check a built image the way it will run: read-only, no extra rights, encrypted database,
-# sign-in check on. Mock data and a throwaway key only.
+# Check a built image the way it will run: read-only, no extra rights, sign-in check on.
+# Encrypted mock data only.
 #
 #   test/image.sh IMAGE [PORT]     KEEP=1 leaves the container running (name: advancedpf-test)
 set -euo pipefail
@@ -15,35 +15,33 @@ fail() { echo "FAIL: $1" >&2; docker logs $name >&2 2>/dev/null || true; exit 1;
 cleanup
 
 node "$root/scripts/generate-mock-data.mjs" --out "$work/mock" >/dev/null
-echo "mock-key-$RANDOM$RANDOM" > "$work/key"
 chmod -R a+rX "$work"
 
-opts=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
-      -v "$db:/db" -v "$work/key:/run/key:ro")
+opts=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -v "$db:/db")
 
-docker run --rm "${opts[@]}" -v "$work/mock:/import:ro" "$image" \
-    import --db /db/advancedpf.db --key-file /run/key --from /import --generated /import/web-data
-
-# The file on disk must not be readable as plain SQLite.
-docker run --rm "${opts[@]}" --entrypoint python "$image" -c \
-    "import sys; sys.exit(open('/db/advancedpf.db','rb').read(15) == b'SQLite format 3')" || fail 'the database is not encrypted'
-if docker run --rm "${opts[@]}" "$image" stats --db /db/advancedpf.db 2>/dev/null; then fail 'the database opened without its key'; fi
 if docker run --rm "$image" 2>/dev/null; then fail 'the server started without a sign-in choice'; fi
 docker run --rm --entrypoint sh "$image" -c '! find /app /db -name "*.csv" -o -name "*.yaml" -o -name "*.db" -o -path "/app/web/data" | grep .' \
     || fail 'the image has data files in it'
 
+docker run --rm "${opts[@]}" -v "$work/mock/web-data:/import:ro" "$image" market-data --market-db /db/market.db --from /import
 docker run -d --name $name "${opts[@]}" -p "127.0.0.1:$port:8000" "$image" \
-    serve --db /db/advancedpf.db --key-file /run/key --host 0.0.0.0 --require-group private >/dev/null
+    serve --db /db/private.db --host 0.0.0.0 --require-group private --mock >/dev/null
 url=http://127.0.0.1:$port
-for _ in $(seq 40); do curl -fs --noproxy 127.0.0.1 "$url/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
+NO_PROXY=127.0.0.1 EXTRA_HEADERS='{"Remote-User": "test", "Remote-Groups": "private"}' \
+    node "$root/scripts/fill-mock-vault.mjs" "$url" "$work/mock" || fail 'could not fill it with mock data'
 
 status() { curl -s --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' "$@"; }
 in=(-H 'Remote-User: test' -H 'Remote-Groups: private')
 [ "$(status "$url/healthz")" = 200 ] || fail 'healthz'
-[ "$(status "$url/realdata/cash.csv")" = 403 ] || fail 'data was served without a sign-in'
+[ "$(status "$url/documents")" = 403 ] || fail 'data was served without a sign-in'
 [ "$(status "${in[@]}" "$url/")" = 200 ] || fail 'the dashboard page'
-[ "$(status "${in[@]}" "$url/realdata/cash.csv")" = 200 ] || fail 'cash.csv'
+[ "$(status "${in[@]}" "$url/documents")" = 200 ] || fail 'the encrypted documents'
 [ "$(status "${in[@]}" "$url/data/prices/MOCKCO.json")" = 200 ] || fail 'share prices'
 [ "$(status "${in[@]}" "$url/data/")" = 404 ] || fail 'folder listing'
+
+# An account name from the mock data must not be anywhere on disk.
+account=$(sed -n '2s/^[^,]*,\([^,]*\),.*/\1/p' "$work/mock/cash.csv")
+[ -n "$account" ] || fail 'found no mock account to look for'
+if docker exec $name grep -raqF "$account" /db; then fail 'the database holds readable data'; fi
 
 echo "image test passed"
