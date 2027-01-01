@@ -174,6 +174,7 @@ document.addEventListener('alpine:init', () => {
             this.plTodayMeta = settings.plTodayMeta || null;
 
             await this.loadData();
+            await this.$nextTick(); // let x-show reveal/hide sections before charts size themselves
             this.renderCharts();
 
             this.loadingProgress = 100;
