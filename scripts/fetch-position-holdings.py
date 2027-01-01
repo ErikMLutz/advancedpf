@@ -344,10 +344,10 @@ def fetch_holdings(ticker):
 
 
 def keep_fuller(holdings, source, existing):
-    """A full list always counts. Without one there are only the largest few, so an earlier list that covers more stays."""
-    if source in ('vanguard', 'nport') or sum(holdings.values()) >= sum((existing or {}).values()):
-        return holdings
-    return existing
+    """A full list always counts. Without one there are only the largest few, so an earlier, longer list stays."""
+    existing = existing or {}
+    longer = len(existing) > len(holdings) and sum(existing.values()) > sum(holdings.values())
+    return existing if longer and source not in ('vanguard', 'nport') else holdings
 
 
 def main():

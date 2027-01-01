@@ -221,17 +221,23 @@ def test_a_short_list_does_not_replace_a_full_one(run):
     assert sectors['BAD'] == {'tech': 1.0}
 
 
-def test_a_full_list_counts_even_if_it_covers_less_than_before(run):
-    assert run(lambda t: {'NEW': 0.4}, existing=({'GOOD': {'OLD': 0.9}}, {}), positions=['GOOD'])[0] == {'GOOD': {'NEW': 0.4}}
+@pytest.mark.parametrize('source', ['nport', 'vanguard'])
+def test_a_full_list_counts_even_if_it_covers_less_than_before(holdings, source):
+    old = {'OLD': 0.5, 'GONE': 0.4}
+    assert holdings.keep_fuller({'NEW': 0.4}, source, old) == {'NEW': 0.4}
+    assert holdings.keep_fuller({'NEW': 0.85}, 'yfinance', old) == old
 
 
-def test_the_order_changes_from_run_to_run(run):
-    names, orders = [f'F{n}' for n in range(30)], []
-    for _ in range(2):
-        orders.append([])
-        run(lambda t: orders[-1].append(t), positions=names)
-        assert sorted(orders[-1]) == sorted(names)
-    assert orders[0] != orders[1]
+def test_a_new_top_ten_replaces_an_old_one(holdings):
+    old, new = {'AAA': 0.2, 'BBB': 0.17}, {'CCC': 0.2, 'DDD': 0.16}
+    assert holdings.keep_fuller(new, 'yfinance', old) == new
+
+
+def test_the_order_is_shuffled(run, holdings, monkeypatch):
+    shuffled = []
+    monkeypatch.setattr(holdings.random, 'shuffle', shuffled.append)
+    run(good_only)
+    assert shuffled == [['BAD', 'GOOD']]
 
 
 def test_numbers_that_are_not_numbers_are_left_out(holdings, monkeypatch):
@@ -239,3 +245,15 @@ def test_numbers_that_are_not_numbers_are_left_out(holdings, monkeypatch):
     table = SimpleNamespace(iterrows=lambda: rows)
     monkeypatch.setattr(holdings.yf, 'Ticker', lambda t: SimpleNamespace(funds_data=SimpleNamespace(top_holdings=table)))
     assert holdings.fetch_yfinance_holdings('FUND') == {'AAA': 0.1}
+
+
+def test_fund_details_are_kept_only_for_current_positions(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location('info', os.path.join(REPO_ROOT, 'scripts', 'fetch-position-info.py'))
+    info = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(info)
+    monkeypatch.setattr(info, 'OUTPUT', tmp_path / 'position_info.json')
+    monkeypatch.setattr(info, 'get_positions', lambda: ['HELD'])
+    monkeypatch.setattr(info, 'fetch_info', lambda ticker: {'name': 'new'})
+    info.OUTPUT.write_text(json.dumps({'HELD': {'name': 'old'}, 'SOLD': {'name': 'old'}}))
+    info.main()
+    assert json.loads(info.OUTPUT.read_text()) == {'HELD': {'name': 'new'}}

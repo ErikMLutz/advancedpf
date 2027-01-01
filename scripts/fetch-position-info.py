@@ -72,7 +72,7 @@ def main():
         with open(OUTPUT) as f:
             existing = json.load(f)
 
-    result = dict(existing)
+    result = {t: info for t, info in existing.items() if t in positions}
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {executor.submit(fetch_info, ticker): ticker for ticker in positions}
         for future in as_completed(futures):
