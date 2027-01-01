@@ -1,6 +1,6 @@
 # AdvancedPF web app: the dashboard and its server. Holds no data; the databases are mounted at /db and /inbox.
 # The same image runs the web server (serve) and the write-only MCP (mcp).
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/server
 WORKDIR /app
