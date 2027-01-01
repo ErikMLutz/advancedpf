@@ -133,6 +133,13 @@ document.addEventListener('alpine:init', () => {
             await this.reload(this.selectedYear);
         },
 
+        /** Wait until x-show has revealed or hidden the sections: a chart drawn in a hidden one has no size, and can stay blank. */
+        async sectionsShown() {
+            await this.$nextTick();
+            // Alpine reveals on a timer that can fire after $nextTick; a timer set now comes after it
+            await new Promise(resolve => setTimeout(resolve));
+        },
+
         async reload(year) {
             // Update the button and show the loading screen immediately, then yield two
             // frames so the browser paints both before the heavy reload blocks the thread.
@@ -142,7 +149,7 @@ document.addEventListener('alpine:init', () => {
             this.loading = true;
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
             await this.loadData();
-            await this.$nextTick(); // let x-show reveal/hide sections before charts size themselves
+            await this.sectionsShown();
             this.renderCharts();
             this.loadingProgress = 100;
             this.loading = false;
@@ -174,7 +181,7 @@ document.addEventListener('alpine:init', () => {
             this.plTodayMeta = settings.plTodayMeta || null;
 
             await this.loadData();
-            await this.$nextTick(); // let x-show reveal/hide sections before charts size themselves
+            await this.sectionsShown();
             this.renderCharts();
 
             this.loadingProgress = 100;

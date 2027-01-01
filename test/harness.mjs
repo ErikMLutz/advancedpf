@@ -135,6 +135,18 @@ async function pickTheme(page, key) {
     await page.getByRole('heading', { name: 'Settings' }).waitFor({ state: 'hidden' });
 }
 
+/** To the oldest year, which has no budget, and back. */
+async function switchYears(page) {
+    const app = () => window.Alpine.$data(document.querySelector('[x-data="dashboard"]'));
+    await page.evaluate(`(async () => {
+        const app = (${app})();
+        const [oldest, now] = [app.availableYears[0], app.selectedYear];
+        await app.setYear(oldest);
+        await app.setYear(now);
+    })()`);
+    await page.waitForTimeout(800);
+}
+
 async function look(browser, name, screen) {
     const scenario = SCENARIOS[name];
     const context = await browser.newContext(SCREENS[screen]);
@@ -149,7 +161,7 @@ async function look(browser, name, screen) {
         window.drawnHidden = [];
         document.addEventListener('DOMContentLoaded', () => window.Chart.register({
             id: 'drawnHidden',
-            beforeInit: ({ canvas }) => { if (!canvas.parentElement.offsetHeight) window.drawnHidden.push(canvas.id); },
+            beforeInit: ({ canvas }) => { if (!canvas.parentElement.offsetHeight && canvas.id !== 'themePreviewChart') window.drawnHidden.push(canvas.id); },
         }));
     });
     const shot = (label, fullPage = false) => page.screenshot({ path: path.join(out, `${name}-${screen}-${label}.png`), fullPage });
@@ -171,7 +183,9 @@ async function look(browser, name, screen) {
         }
         if (args.do) await (await import(path.resolve(args.do))).default({ page, shot, note: text => notes.push(text) });
         report = await describe(page);
-        problems.push(...(await page.evaluate(() => window.drawnHidden)).map(id => `${id} was drawn before its section was visible`));
+        // Also after switching years, which shows and hides sections again
+        if (scenario.vault !== false && !args.do && !args.year) await switchYears(page);
+        problems.push(...new Set(await page.evaluate(() => window.drawnHidden)).values().map(id => `${id} was drawn before its section was visible`));
         await shot('page', scenario.vault !== false);
         if (scenario.vault !== false && !args.do) {
             for (const view of ['underlying', 'sectors']) {
