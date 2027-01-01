@@ -32,6 +32,13 @@ def _keep_known(new, old):
     return {k: old[k] if v in (None, {}) and old.get(k) else v for k, v in new.items()}
 
 
+def _keep_fuller(new, old):
+    """When the full list of a fund's holdings can't be had, the script finds only the largest few. Keep the fuller list."""
+    def covered(holdings):
+        return sum((holdings or {}).values())
+    return {k: old[k] if covered(v) < 0.7 * covered(old.get(k)) else v for k, v in _keep_known(new, old).items()}
+
+
 def refresh(path, scripts_dir=SCRIPTS_DIR):
     """Run every script. Returns (names of those that worked, names of those that failed)."""
     worked, failed = [], []
@@ -57,7 +64,8 @@ def refresh(path, scripts_dir=SCRIPTS_DIR):
                             with open(out) as f:
                                 new = json.load(f)
                             old = json.loads(market.get_document(conn, name) or '{}')
-                            market.set_document(conn, name, _keep_known(new, old))
+                            keep = _keep_fuller if name == 'position_holdings.json' else _keep_known
+                            market.set_document(conn, name, keep(new, old))
                     worked.append(script)
                 except (subprocess.SubprocessError, OSError, ValueError):
                     failed.append(script)

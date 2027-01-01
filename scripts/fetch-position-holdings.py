@@ -23,6 +23,7 @@ Requires: pip install yfinance requests
 
 import csv
 import json
+import math
 import os
 import re
 import time
@@ -47,6 +48,8 @@ NPORT_HOLDING_LIMIT = 250
 # OpenFIGI without an API key: 10 lookups per request, 25 requests per minute, for all threads together
 FIGI_BATCH = 10
 FIGI_WAIT = 2.5
+# Stop looking up after this long and use yfinance for the rest, so the run always finishes: the server allows 30 minutes
+FIGI_BUDGET = 15 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -164,10 +167,36 @@ _figi_lock = threading.Lock()
 _figi_cache = {}  # {cusip: ticker_or_None}; funds share many holdings
 
 
-def _figi_post(payload):
-    r = requests.post('https://api.openfigi.com/v3/mapping', json=payload, timeout=20)
-    time.sleep(FIGI_WAIT)
-    return r
+_figi_deadline = None
+
+
+class LookupStopped(Exception):
+    """Some of a fund's tickers couldn't be looked up, so its list of holdings would have holes."""
+
+
+def _figi_lookup(batch):
+    """Look up one batch, with one retry. Raises LookupStopped if that fails too."""
+    global _figi_deadline
+    if _figi_deadline is None:
+        _figi_deadline = time.monotonic() + FIGI_BUDGET
+    payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
+    for wait_after_refusal in (60, None):
+        if time.monotonic() > _figi_deadline:
+            break
+        status = None
+        try:
+            r = requests.post('https://api.openfigi.com/v3/mapping', json=payload, timeout=20)
+            status = r.status_code
+            r.raise_for_status()
+            found = {c: _figi_ticker(item.get('data') or []) for c, item in zip(batch, r.json(), strict=True)}
+            time.sleep(FIGI_WAIT)
+            return found
+        except Exception as e:  # also a reply that isn't what it should be
+            tprint(f'    OpenFIGI: {type(e).__name__} {status or ""}')
+        if status == 429 and wait_after_refusal is None:
+            _figi_deadline = -math.inf  # still refused after a minute: leave it alone for this run
+        time.sleep(wait_after_refusal if status == 429 and wait_after_refusal else FIGI_WAIT)
+    raise LookupStopped
 
 
 def _figi_ticker(matches):
@@ -187,20 +216,8 @@ def _cusips_to_tickers(cusips):
     with _figi_lock:
         todo = [c for c in dict.fromkeys(cusips) if c not in _figi_cache]
         for i in range(0, len(todo), FIGI_BATCH):
-            batch = todo[i:i + FIGI_BATCH]
-            payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
-            try:
-                r = _figi_post(payload)
-                if r.status_code == 429:
-                    tprint('    OpenFIGI rate limit hit, waiting 60s...')
-                    time.sleep(60)
-                    r = _figi_post(payload)
-                r.raise_for_status()
-                for cusip, item in zip(batch, r.json()):
-                    _figi_cache[cusip] = _figi_ticker(item.get('data', []))
-            except (requests.RequestException, ValueError) as e:
-                tprint(f'    OpenFIGI batch error: {type(e).__name__}')
-        return {c: _figi_cache.get(c) for c in cusips}
+            _figi_cache.update(_figi_lookup(todo[i:i + FIGI_BATCH]))
+        return {c: _figi_cache[c] for c in cusips}
 
 
 def fetch_nport_holdings(ticker):
@@ -232,11 +249,11 @@ def fetch_nport_holdings(ticker):
         pct = float(h.findtext('n:pctVal', namespaces=NPORT_NS) or 0)
         cusip = h.findtext('n:cusip', namespaces=NPORT_NS)
         name = h.findtext('n:name', namespaces=NPORT_NS) or ''
-        if pct > 0:
+        if 0 < pct < math.inf:
             rows.append((pct, cusip, name))
 
     # Sort by weight descending, take top N
-    rows.sort(reverse=True)
+    rows.sort(key=lambda row: row[0], reverse=True)
     rows = rows[:NPORT_HOLDING_LIMIT]
 
     if not rows:
@@ -276,7 +293,7 @@ def fetch_yfinance_holdings(ticker):
         for symbol, row in th.iterrows():
             # yfinance returns 'Holding Percent' as a fraction (e.g. 0.172 = 17.2%)
             pct = row.get('Holding Percent') if hasattr(row, 'get') else row['Holding Percent']
-            if pct is not None and symbol:
+            if symbol and pct is not None and math.isfinite(float(pct)):
                 result[str(symbol)] = float(pct)
         return result if result else None
     except Exception:
@@ -314,9 +331,8 @@ def fetch_holdings(ticker):
 
     try:
         nport = fetch_nport_holdings(ticker)
-    except (requests.RequestException, ET.ParseError, ValueError, KeyError) as e:
-        # One refused lookup must not cost every other position its holdings and sectors
-        tprint(f'  {ticker}: SEC lookup failed ({type(e).__name__}), trying yfinance')
+    except Exception as e:  # whatever goes wrong with one fund, the others still get theirs
+        tprint(f'  {ticker}: N-PORT lookup failed ({type(e).__name__}), trying yfinance')
         nport = None
     yfin = fetch_yfinance_holdings(ticker)
     # Holdings without a known ticker are left out, so N-PORT can cover less than yfinance's top 10
