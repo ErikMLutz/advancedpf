@@ -242,22 +242,13 @@ document.addEventListener('alpine:init', () => {
 
                 // Get data for all months in the actual range
                 const monthSkeleton = createMonthSkeleton(monthsDiff);
-                const monthValues = monthSkeleton.map(month => {
+                const bySource = sources.map(source => new Map(source.valueByMonth(monthsDiff).map(d => [d.month, d.value])));
+                const monthValues = monthSkeleton.map((month) => {
                     let total = 0;
-                    sources.forEach(source => {
-                        const monthData = source.valueByMonth(monthsDiff);
-                        const dataPoint = monthData.find(d => d.month === month);
-                        if (dataPoint) {
-                            if (!isFinite(dataPoint.value)) {
-                                console.warn(`[net worth] non-finite value in source "${source.sourceName}" for ${month}`);
-                            }
-                            total += dataPoint.value;
-                        }
-                    });
+                    bySource.forEach(months => { total += months.get(month); });
                     if (!isFinite(total)) {
                         // Names of the sources only: the console is no place for real balances.
-                        const broken = sources.filter(source =>
-                            !isFinite(source.valueByMonth(monthsDiff).find(d => d.month === month)?.value ?? 0));
+                        const broken = sources.filter((_, n) => !isFinite(bySource[n].get(month)));
                         console.error(`[net worth] total for ${month} is not a number, because of:`, broken.map(b => b.sourceName).join(', '));
                     }
                     return { month, value: total };

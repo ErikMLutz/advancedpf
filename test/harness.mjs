@@ -38,7 +38,7 @@ const SCENARIOS = {
         prepare: removeMarket('position_holdings.json', 'position_sectors.json'),
     },
     'partly-updated': {
-        about: 'only one account has an entry in the newest month',
+        about: 'only one account has an entry in the newest month, and another was last updated long ago',
         prepare: ({ dir }) => {
             for (const name of ['cash.csv', 'property.csv', 'debt.csv', 'securities.csv']) {
                 const file = path.join(dir, name);
@@ -47,7 +47,8 @@ const SCENARIOS = {
                 const today = new Date().toLocaleDateString('en-CA');
                 const newest = rows.map(r => r.slice(0, 7)).filter(m => m <= today.slice(0, 7)).sort().at(-1);
                 let kept = name !== 'cash.csv';
-                const left = rows.filter(r => r.slice(0, 7) !== newest || (!kept && (kept = true)));
+                const left = rows.filter(r => (r.slice(0, 7) !== newest || (!kept && (kept = true)))
+                    && !(r.includes('/hsa,') && r >= `${today.slice(0, 4) - 1}-06`));
                 fs.writeFileSync(file, [head, ...left].join('\n') + '\n');
             }
         },
@@ -96,6 +97,17 @@ async function start(scenario) {
 /** What a person would see: headings, messages, and for each chart whether it drew anything or says why not. */
 const describe = page => page.evaluate(() => {
     const seen = el => !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
+    // The same money, as four parts of the page work it out.
+    const totals = () => {
+        const app = window.Alpine.$data(document.querySelector('[x-data="dashboard"]'));
+        if (!app.netWorthData) return {};
+        return { netWorth: Object.fromEntries(Object.entries({
+            'all time': app.netWorthData.values.at(-1),
+            'last twelve months': app.netWorth12MonthsData.at(-1).value,
+            'asset allocation': app.assetAllocationData.reduce((sum, a) => sum + a.value, 0),
+            accounts: app.accountsData.nonRetirementTotal + app.accountsData.retirementTotal,
+        }).map(([name, value]) => [name, Math.round(value)])) };
+    };
     return {
         headings: [...document.querySelectorAll('h1, h2, h3')].filter(seen).map(h => h.innerText.trim()).filter(Boolean),
         messages: [...document.querySelectorAll('[role=alert], [role=status]')].filter(seen).map(m => m.innerText.trim()).filter(Boolean),
@@ -105,6 +117,7 @@ const describe = page => page.evaluate(() => {
             const drawn = !!chart?.getSortedVisibleDatasetMetas().some(m => m.data.length);
             return [canvas.id, seen(note) ? `says "${note.innerText}"` : drawn ? 'drawn' : 'BLANK'];
         })),
+        ...totals(),
         wider: document.documentElement.scrollWidth - innerWidth,
     };
 });
@@ -147,6 +160,8 @@ async function look(browser, name, screen) {
         if (how === 'BLANK') problems.push(`${id} is blank and doesn't say why`);
         else if (!args.year && !(scenario.empty?.[id] ?? /^drawn$/).test(how)) problems.push(`${id}: ${how}`);
     }
+    const worths = Object.values(report?.netWorth ?? {});
+    if (Math.max(...worths) - Math.min(...worths) > 1) problems.push(`net worth differs: ${JSON.stringify(report.netWorth)}`);
     if (report?.wider > 1) problems.push(`the page is ${report.wider}px wider than the screen`);
     await context.close();
     return { scenario: name, screen, browser: args.browser, problems, ...report, notes: [...new Set(notes)] };

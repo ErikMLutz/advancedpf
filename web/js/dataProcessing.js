@@ -125,21 +125,6 @@ function isInvestmentProperty(meta, monthStr) {
 }
 
 /**
- * Helper: Forward fill missing values
- * @param {Array} data - Array of {month, value} objects
- * @returns {Array} Data with forward-filled values
- */
-function forwardFill(data) {
-    let lastValue = 0;
-    return data.map(item => {
-        if (item.value !== null && item.value !== undefined) {
-            lastValue = item.value;
-        }
-        return { ...item, value: item.value ?? lastValue };
-    });
-}
-
-/**
  * Helper: Calculate trailing rolling average
  * @param {Array<number>} values - Array of values
  * @param {number} window - Window size
@@ -183,130 +168,58 @@ class SnapshotData {
         });
     }
 
+    /** Every account's entries, oldest first, one per month: the last one of that month. */
+    timelines() {
+        if (!this.byAccount) {
+            this.byAccount = new Map(Array.from(groupBy(this.data, row => row.account), ([account, rows]) => {
+                const months = new Map();
+                [...rows].sort((a, b) => a.date - b.date).forEach(row => months.set(row.month, row.value));
+                return [account, Array.from(months, ([month, value]) => ({ month, value }))];
+            }));
+        }
+        return this.byAccount;
+    }
+
     /**
-     * Get value by month (replicates Python value_by_month)
+     * Get value by month: each account counts with its last known balance until there is a newer one.
+     * An account that was closed needs a last entry of 0.
      * @param {number} months - Number of months to return
      * @returns {Array} Array of {month, value} objects
      */
     valueByMonth(months = 12) {
-        // Group by month and account, take first value (like pandas .first())
-        const grouped = groupBy(this.data, row => `${row.month}|${row.account}`);
-        const monthAccountValues = Array.from(grouped.entries()).map(([key, rows]) => {
-            const [month, account] = key.split('|');
-            // Sort descending by full date so the latest snapshot in the month wins
-            const sorted = [...rows].sort((a, b) => b.date - a.date);
-            return { month, account, value: sorted[0].value };
-        });
-
-        // Group by month only and sum values
-        const monthGroups = groupBy(monthAccountValues, row => row.month);
-        const rawData = Array.from(monthGroups.entries()).map(([month, rows]) => ({
-            month,
-            value: rows.reduce((sum, row) => sum + row.value, 0)
-        }));
-
-        // Create month skeleton
-        const skeleton = createMonthSkeleton(months).map(month => ({ month, value: null }));
-
-        // Merge raw data into skeleton (outer join)
-        const merged = [...skeleton];
-        rawData.forEach(row => {
-            const existing = merged.find(m => m.month === row.month);
-            if (existing) {
-                existing.value = row.value;
-            } else {
-                merged.push(row);
-            }
-        });
-
-        // Sort by month
-        merged.sort((a, b) => a.month.localeCompare(b.month));
-
-        // Forward fill and fill nulls with 0
-        const filled = forwardFill(merged).map(row => ({
-            month: row.month,
-            value: row.value ?? 0
-        }));
-
-        // Return only requested months
-        const requestedMonths = new Set(skeleton.map(s => s.month));
-        return filled.filter(row => requestedMonths.has(row.month));
+        const totals = new Map(createMonthSkeleton(months).map(month => [month, 0]));
+        this.valueByAccountByMonth(months).forEach(({ month, value }) => totals.set(month, totals.get(month) + value));
+        return Array.from(totals, ([month, value]) => ({ month, value }));
     }
 
     /**
-     * Get value by account for current month
-     * @returns {Array} Array of {account, value} objects
+     * Get each account's last known balance as of the month being viewed
+     * @returns {Array} Array of {account, value, asOf} objects; asOf is the month (YYYY-MM) it was entered
      */
     valueByAccount() {
-        const today = getReferenceDate();
-        const currentMonth = formatMonth(today);
-
-        // Group by month and account
-        const grouped = groupBy(this.data, row => `${row.month}|${row.account}`);
-
-        // Get all unique accounts
-        const accounts = [...new Set(this.data.map(row => row.account))];
-
-        // For each account, forward fill to current month
-        const result = accounts.map(account => {
-            // Sort descending by full date so latest snapshot wins within a month
-            const accountData = this.data
-                .filter(row => row.account === account)
-                .sort((a, b) => b.date - a.date);
-
-            if (accountData.length === 0) {
-                return { account, value: 0 };
-            }
-
-            // Find value for current month — first match after descending sort is the latest
-            const currentMonthData = accountData.find(row => row.month === currentMonth);
-            if (currentMonthData) {
-                return { account, value: currentMonthData.value };
-            }
-
-            // Forward fill from most recent month — first entry is the latest after descending sort
-            const mostRecent = accountData[0];
-            if (mostRecent.month <= currentMonth) {
-                return { account, value: mostRecent.value };
-            }
-
-            return { account, value: 0 };
-        });
-
-        // Filter out zero values and sort
-        return result
+        const currentMonth = formatMonth(getReferenceDate());
+        return Array.from(this.timelines(), ([account, entries]) => {
+            const last = entries.findLast(e => e.month <= currentMonth);
+            return { account, value: last?.value ?? 0, asOf: last?.month ?? null };
+        })
             .filter(row => row.value !== 0)
             .sort((a, b) => a.account.localeCompare(b.account));
     }
 
     /**
-     * Get value by account and month with forward-filling per account.
-     * Mirrors valueByMonth but preserves account identity instead of summing.
+     * Like valueByMonth, but for each account instead of the sum.
      * @param {number} months - Number of months (same skeleton as valueByMonth)
      * @returns {Array} Array of {month, account, value} objects
      */
     valueByAccountByMonth(months) {
         const skeleton = createMonthSkeleton(months);
-        const accounts = [...new Set(this.data.map(row => row.account))];
-        const result = [];
-
-        accounts.forEach(account => {
-            // Sort descending by full date so latest snapshot wins within a month
-            const accountRows = this.data
-                .filter(row => row.account === account)
-                .sort((a, b) => b.date - a.date);
-
-            let lastValue = 0;
-            skeleton.forEach(month => {
-                const match = accountRows.find(row => row.month === month);
-                if (match) {
-                    lastValue = match.value;
-                }
-                result.push({ month, account, value: lastValue });
+        return Array.from(this.timelines(), ([account, entries]) => {
+            let next = 0, value = 0;
+            return skeleton.map((month) => {
+                for (; next < entries.length && entries[next].month <= month; next++) value = entries[next].value;
+                return { month, account, value };
             });
-        });
-
-        return result;
+        }).flat();
     }
 
     /**
@@ -922,14 +835,20 @@ function computePositionsByAccount(rawPositions) {
     return result;
 }
 
+/** Whether a balance from this month is so old that it should say when it is from: 3 months or more. */
+function isOldBalance(asOf) {
+    return !!asOf && asOf < createMonthSkeleton(3)[0];
+}
+
 function computeAccountsTable(sources, manifest, rawPositions) {
     const positionsByAccount = computePositionsByAccount(rawPositions);
 
     // Collect current-month values for every account across all sources
-    const accountValues = {};
+    const accountValues = {}, oldBalance = {};
     sources.forEach(source => {
         source.valueByAccount().forEach(row => {
             accountValues[row.account] = (accountValues[row.account] || 0) + row.value;
+            if (isOldBalance(row.asOf)) oldBalance[row.account] = row.asOf;
         });
     });
 
@@ -981,9 +900,9 @@ function computeAccountsTable(sources, manifest, rawPositions) {
     const flatten = (rows) => {
         const flat = [];
         rows.forEach(row => {
-            flat.push({ account: row.account, title: row.title, value: row.value, netValue: row.netValue, category: row.category, taxTreatment: row.taxTreatment, debtRows: row.debtRows, positions: row.positions, isSubRow: false });
+            flat.push({ account: row.account, title: row.title, value: row.value, netValue: row.netValue, category: row.category, taxTreatment: row.taxTreatment, debtRows: row.debtRows, positions: row.positions, oldBalance: oldBalance[row.account] || null, isSubRow: false });
             row.debtRows.forEach(debt => {
-                flat.push({ account: debt.account, title: debt.title, value: debt.value, netValue: debt.value, category: 'debt', taxTreatment: 'taxable', debtRows: [], isSubRow: true });
+                flat.push({ account: debt.account, title: debt.title, value: debt.value, netValue: debt.value, category: 'debt', taxTreatment: 'taxable', debtRows: [], oldBalance: oldBalance[debt.account] || null, isSubRow: true });
             });
         });
         return flat;
@@ -1343,6 +1262,7 @@ function computePositionsData(rawPositions, manifest) {
  */
 function computeUnderlyingPositions(positionsData, positionHoldings) {
     const underlyingMap = {};
+    let notListed = 0; // the lists of holdings don't cover a whole fund
     const allPositions = [...positionsData.retirement, ...positionsData.nonRetirement];
 
     allPositions.forEach(({ label: ticker, value }) => {
@@ -1351,6 +1271,7 @@ function computeUnderlyingPositions(positionsData, positionHoldings) {
             Object.entries(holdings).forEach(([symbol, pct]) => {
                 underlyingMap[symbol] = (underlyingMap[symbol] || 0) + value * pct;
             });
+            notListed += value * Math.max(0, 1 - Object.values(holdings).reduce((sum, pct) => sum + pct, 0));
         } else {
             underlyingMap[ticker] = (underlyingMap[ticker] || 0) + value;
         }
@@ -1360,10 +1281,10 @@ function computeUnderlyingPositions(positionsData, positionHoldings) {
         .map(([label, value]) => ({ label, value }))
         .sort((a, b) => b.value - a.value);
 
-    const total = entries.reduce((s, e) => s + e.value, 0);
+    const total = entries.reduce((s, e) => s + e.value, 0) + notListed;
     const threshold = total * 0.005;
     const significant = entries.filter(e => e.value >= threshold);
-    const otherValue = entries.filter(e => e.value < threshold).reduce((s, e) => s + e.value, 0);
+    const otherValue = entries.filter(e => e.value < threshold).reduce((s, e) => s + e.value, 0) + notListed;
     if (otherValue > 0) significant.push({ label: 'other', value: otherValue });
     return significant;
 }
