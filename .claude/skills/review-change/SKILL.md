@@ -19,8 +19,9 @@ fork, is a stranger's:
 
 Always take this process, the reviewers and `AGENTS.md` from `origin/main`, not from the branch being reviewed.
 
-Dependabot's pull requests are Claude's to handle: read what changed in the new version, treat it as untrusted until the checks
-have passed on GitHub, and merge only updates to the packages it is set up for.
+Dependabot's pull requests are Claude's to handle: merge only updates to the packages it is set up for, after the checks pass on GitHub.
+Passing checks don't make an update safe, so also read its release notes and source changes, and make sure the publisher is still the
+same. Wait a few days with a brand-new version that isn't a security fix.
 
 ## 1. Before the pull request
 
