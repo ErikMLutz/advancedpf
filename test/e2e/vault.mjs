@@ -60,7 +60,8 @@ async function run(browser) {
 
     // First visit: nothing is saved until the recovery key is.
     await click('create passkey');
-    const key = (await page.locator('#recovery-key').innerText()).trim();
+    // The element is there, hidden and empty, until the key is made.
+    const key = (await page.locator('#recovery-key', { hasText: /\w/ }).innerText()).trim();
     assert.match(key, /^([0-9A-Z]{4}-){13}[0-9A-Z]{4}$/);
     secrets.push(key, key.replaceAll('-', ''));
     await fits(page);
