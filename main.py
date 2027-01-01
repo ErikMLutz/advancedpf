@@ -1,7 +1,7 @@
 import locale
 import textwrap
 from typing import List
-from datetime import datetime, timedelta
+from datetime import datetime
 from dateutil.relativedelta import relativedelta
 
 import pandas

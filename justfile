@@ -50,6 +50,7 @@ test:
 
 # Everything that runs without Docker: unit tests, every situation in the harness, and the browser tests
 check: test
+    python3 -m pyflakes $(git ls-files '*.py')
     node test/harness.mjs --check
     node test/harness.mjs --check --browser webkit
     just test-browser
