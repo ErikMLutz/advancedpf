@@ -1,6 +1,4 @@
-# What the container image installs. The tests need only pyyaml.
+# What the container image installs, for scripts/fetch-*.py (market data)
 PyYAML==6.0.5
-sqlcipher3==0.7.0
-# Used by scripts/fetch-*.py for market data
 requests==2.34.2
 yfinance==1.9.0

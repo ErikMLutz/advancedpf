@@ -1,4 +1,5 @@
 """The readable market database, with a stand-in for Yahoo."""
+import csv
 import os
 import sqlite3
 import subprocess
@@ -6,7 +7,7 @@ import sys
 
 import pytest
 
-from advancedpf_server import db, importer, market, refresh
+from advancedpf_server import market, refresh, web
 from conftest import REPO_ROOT
 
 
@@ -67,28 +68,27 @@ def test_index_returns(conn):
 
 
 def test_nothing_private_reaches_the_market_database(tmp_path, mock_dir):
-    """Fill it the way the server does, from a full private database, and look through every byte."""
-    private = db.connect(str(tmp_path / 'p.db'))
-    importer.import_folder(private, str(mock_dir))
-    private.execute("DELETE FROM documents WHERE name = 'mock'")
-    private.commit()
+    """Even if the page sent every word of the data files as a ticker, only symbols would be kept."""
+    with open(mock_dir / 'positions.csv', newline='') as f:
+        positions = list(csv.DictReader(f))
+    with open(mock_dir / 'cash.csv', newline='') as f:
+        cash = list(csv.DictReader(f))
+    accounts = {r['account'] for r in positions + cash}
     path = str(tmp_path / 'market.db')
+    store = web.Store(str(tmp_path / 'private.db'), path)
+    store.set_tickers([*{r['position'] for r in positions}, *accounts])
+    store.close()
     scripts = tmp_path / 'scripts'
     scripts.mkdir()
     # Each script keeps a copy of everything it was given.
     for name in refresh.SCRIPTS:
         (scripts / name).write_text('import os, pathlib\nd = pathlib.Path(os.environ["ADVANCEDPF_DATA_DIR"])\n'
                                     f'open({str(tmp_path / "given.txt")!r}, "a").write("".join(p.name + p.read_text() for p in d.iterdir()))\n')
-    worked, failed = refresh.refresh(private, path, str(scripts))
+    worked, failed = refresh.refresh(path, str(scripts))
     assert len(worked) == len(refresh.SCRIPTS) and not failed
-    assert 'MOCKCO' in market.get_tickers(market.connect(path)) and 'VTI' in market.get_tickers(market.connect(path))
-
     seen = (tmp_path / 'given.txt').read_text() + '\n'.join(sqlite3.connect(path).iterdump())
-    accounts = [r[0] for r in private.execute('SELECT name FROM accounts')]
-    amounts = [str(r[0]).removesuffix('.0') for r in private.execute('SELECT value FROM balances WHERE abs(value) > 1000')]
-    assert len(accounts) > 5 and len(amounts) > 100
-    assert not [x for x in accounts + amounts if x in seen]
-    private.close()
+    assert 'VTI' in seen and len(accounts) > 5
+    assert not [x for x in accounts if x in seen]
 
 
 FAKE_YAHOO = '''

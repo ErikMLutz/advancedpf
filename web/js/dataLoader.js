@@ -8,12 +8,7 @@
  */
 async function loadCSV(path) {
     try {
-        const response = await fetch(`${path}?t=${Date.now()}`);
-        if (!response.ok) {
-            throw new Error(`Failed to load ${path}: ${response.statusText}`);
-        }
-
-        const csvText = await response.text();
+        const csvText = await readDataFile(path);
 
         return new Promise((resolve, reject) => {
             Papa.parse(csvText, {
@@ -43,12 +38,7 @@ async function loadCSV(path) {
  * @returns {Promise<Array>} Normalized manifest rows
  */
 async function loadManifestYAML(path) {
-    const response = await fetch(`${path}?t=${Date.now()}`);
-    if (!response.ok) {
-        throw new Error(`Failed to load ${path}: ${response.statusText}`);
-    }
-    const text = await response.text();
-    const parsed = jsyaml.load(text);
+    const parsed = jsyaml.load(await readDataFile(path));
 
     // js-yaml auto-parses unquoted YYYY-MM-DD values as UTC Date objects.
     // Convert them back to YYYY-MM-DD strings using UTC methods to avoid

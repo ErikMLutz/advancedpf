@@ -1,4 +1,4 @@
-# AdvancedPF web app: the dashboard and its server. Holds no data; the database is mounted at /db.
+# AdvancedPF web app: the dashboard and its server. Holds no data; the databases are mounted at /db.
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/server
@@ -21,4 +21,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 
 ENTRYPOINT ["python", "-m", "advancedpf_server"]
 # Won't start like this on purpose: add --require-group GROUP (behind the sign-in gate) or --no-sign-in (mock data).
-CMD ["serve", "--db", "/db/advancedpf.db", "--host", "0.0.0.0"]
+CMD ["serve", "--db", "/db/private.db", "--host", "0.0.0.0"]
