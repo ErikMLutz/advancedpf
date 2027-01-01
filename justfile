@@ -48,6 +48,17 @@ test:
     node --test 'test/js/*.test.mjs'
     python3 -m pytest -q test/py
 
+# Everything that runs without Docker: unit tests, every situation in the harness, and the browser tests
+check: test
+    python3 -m pyflakes $(git ls-files '*.py')
+    node test/harness.mjs --check
+    node test/harness.mjs --check --browser webkit
+    just test-browser
+
+# Ask the real outside services for market data on public example funds (a few minutes)
+test-live:
+    python3 test/live/market_data.py
+
 # Click through the dashboard on mock data, desktop and phone-sized (needs Playwright + Chromium)
 test-browser:
     node test/e2e/dashboard.mjs

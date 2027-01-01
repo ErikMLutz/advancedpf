@@ -1032,7 +1032,7 @@ function computeRetirementTaxAllocation(sources, manifest) {
 
 /**
  * Compute estimated yearly rate of return for investment categories.
- * Return % = (end value - start value - savings contributions) / |start value|
+ * Return % = (end value - start value - savings contributions) / |average of the start and end values|
  * Categories: 'retirement securities', 'investment property', 'securities'
  * Investment property values are netted against linked debt.
  * Starts from the second year present in the data (needs prior year as baseline).

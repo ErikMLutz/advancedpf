@@ -33,7 +33,7 @@ function priceOn(history, day, today) {
     const days = Object.keys(history ?? {});
     const from = addDays(day, -7); // long enough for any holiday, short enough to notice missing data
     const match = day > today ? days.at(-1) : days.findLast(d => d <= day && d >= from);
-    if (match === undefined) throw new Error('a share price needed for the budget is missing');
+    if (match === undefined) throw Object.assign(new Error('a share price needed for the budget is missing'), { missingPrice: true });
     return history[match];
 }
 
@@ -48,7 +48,7 @@ function computeBudgetIncome(budgetConfig, prices, today) {
             return [year, { income: incomeForYear(year, data?.income ?? {}, prices, today) }];
         } catch (e) {
             console.warn(`Could not work out the budget income for ${year}:`, e.message);
-            return [year, { income: null }];
+            return [year, { income: null, missingPrice: !!e.missingPrice }];
         }
     }));
 }

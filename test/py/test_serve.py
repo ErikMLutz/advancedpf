@@ -1,5 +1,4 @@
 """The dev server in mock mode serves mock files and nothing outside its folders."""
-import os
 import threading
 import urllib.error
 import urllib.request
@@ -39,9 +38,9 @@ def test_serves_mock_data_and_generated_json(server, mock_dir):
                                   '/../scripts/serve.py'])
 def test_no_path_escapes(server, path):
     try:
-        status, _, body = get(server + path)
-    except urllib.error.HTTPError as e:
-        status, body = e.code, b''
+        _, _, body = get(server + path)
+    except urllib.error.HTTPError:
+        body = b''
     assert b'root:' not in body and b'def make_handler' not in body
 
 

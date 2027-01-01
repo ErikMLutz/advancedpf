@@ -1,0 +1,15 @@
+# Monthly pull requests for updates, one per group. They go through the same checks and review as any change.
+# The page's own libraries are left out: updating those also means running `just libraries`.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ['*'] } }
+  - package-ecosystem: pip
+    directory: /server
+    schedule: { interval: monthly }
+    groups: { python: { patterns: ['*'] } }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }

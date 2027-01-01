@@ -102,7 +102,7 @@ document.addEventListener('alpine:init', () => {
 
         // Overlay a centered "no data" label on a chart's container (created on demand,
         // toggled by `empty`). The container must be position:relative, as the budget ones are.
-        setNoData(canvasId, empty) {
+        setNoData(canvasId, empty, why = 'no data') {
             const canvas = document.getElementById(canvasId);
             if (!canvas?.parentElement) return;
             const id = `${canvasId}-nodata`;
@@ -110,11 +110,12 @@ document.addEventListener('alpine:init', () => {
             if (!el) {
                 el = document.createElement('div');
                 el.id = id;
-                el.textContent = 'no data';
                 el.className = 'font-light';
-                el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+                el.setAttribute('role', 'status');
+                el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;';
                 canvas.parentElement.appendChild(el);
             }
+            el.textContent = empty ? why : '';
             el.style.color = this.theme.classified.textSubtle;
             el.style.display = empty ? 'flex' : 'none';
         },
@@ -132,6 +133,15 @@ document.addEventListener('alpine:init', () => {
             await this.reload(this.selectedYear);
         },
 
+        /** Wait until the budget section is shown or hidden as it should be: a chart drawn in a hidden one has no size, and can stay blank. */
+        async sectionsShown() {
+            await this.$nextTick();
+            // Alpine hides at once, but reveals on a timer that can fire after $nextTick. Look, rather than count on an order.
+            const section = document.getElementById('budget-section');
+            const ready = () => (section.offsetHeight > 0) === (!this.hasError && !!this.budgetYear);
+            for (let i = 0; i < 100 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+        },
+
         async reload(year) {
             // Update the button and show the loading screen immediately, then yield two
             // frames so the browser paints both before the heavy reload blocks the thread.
@@ -141,7 +151,7 @@ document.addEventListener('alpine:init', () => {
             this.loading = true;
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
             await this.loadData();
-            await this.$nextTick(); // let x-show reveal/hide sections before charts size themselves
+            await this.sectionsShown();
             this.renderCharts();
             this.loadingProgress = 100;
             this.loading = false;
@@ -173,6 +183,7 @@ document.addEventListener('alpine:init', () => {
             this.plTodayMeta = settings.plTodayMeta || null;
 
             await this.loadData();
+            await this.sectionsShown();
             this.renderCharts();
 
             this.loadingProgress = 100;
@@ -402,10 +413,13 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 if (this.positionsData) {
-                    this.underlyingPositionsData = computeUnderlyingPositions(
+                    // Without the lists of what funds hold, these views would only repeat the funds.
+                    // A download in which every lookup failed leaves a file with nothing in it.
+                    const hasAny = lists => Object.values(lists ?? {}).some(list => Object.keys(list ?? {}).length);
+                    this.underlyingPositionsData = hasAny(this.positionHoldingsData) && computeUnderlyingPositions(
                         this.positionsData, this.positionHoldingsData
                     );
-                    this.sectorPositionsData = computeSectorPositions(
+                    this.sectorPositionsData = hasAny(this.positionSectorsData) && computeSectorPositions(
                         this.positionsData, this.positionSectorsData
                     );
                 }
@@ -464,6 +478,7 @@ document.addEventListener('alpine:init', () => {
 
                             this.budgetData[year] = {
                                 income: budgetIncome?.[year]?.income || null,
+                                missingPrice: !!budgetIncome?.[year]?.missingPrice,
                                 savings: cfg?.savings ? computeBudgetSavings(cfg.savings, isPast) : null,
                                 spending,
                                 taxes: actualTaxes(year) || computeBudgetTaxes(
@@ -759,7 +774,10 @@ document.addEventListener('alpine:init', () => {
                         window.budgetIncomeSankeyChart.destroy();
                         window.budgetIncomeSankeyChart = null;
                     }
-                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income);
+                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income, !latestData ? undefined : latestData.missingPrice
+                        ? 'a share price your stock income needs is missing. after an import this can take 15 minutes; then reload the page. '
+                            + 'if it stays like this, check the tickers in budget.yaml.'
+                        : 'could not work out the income in budget.yaml for this year.');
 
                     // Savings progress chart (empty rows just clears the chart)
                     const savingsRows = Object.entries(latestData?.savings?.by_category || {}).map(([category, item]) => ({
@@ -849,12 +867,14 @@ document.addEventListener('alpine:init', () => {
                 underlying: this.underlyingPositionsData, sectors: this.sectorPositionsData,
             };
             const isEmpty = rows => !rows || rows.length === 0;
-            this.setNoData('positionsSingleChart', isEmpty(byView[args.view]));
+            const why = view => !isEmpty(all) && ['underlying', 'sectors'].includes(view)
+                ? 'what your funds hold has not been downloaded yet. after an import this can take half an hour; then reload the page.' : undefined;
+            this.setNoData('positionsSingleChart', isEmpty(byView[args.view]), why(args.view));
             this.setNoData('allPositionsChart', isEmpty(all));
             this.setNoData('retirementPositionsChart', isEmpty(retirement));
             this.setNoData('nonRetirementPositionsChart', isEmpty(nonRetirement));
-            this.setNoData('positionsUnderlyingPrintChart', isEmpty(byView.underlying));
-            this.setNoData('positionsSectorsPrintChart', isEmpty(byView.sectors));
+            this.setNoData('positionsUnderlyingPrintChart', isEmpty(byView.underlying), why('underlying'));
+            this.setNoData('positionsSectorsPrintChart', isEmpty(byView.sectors), why('sectors'));
         },
 
         switchScheme(schemeName) {
