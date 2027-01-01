@@ -16,6 +16,24 @@ serve generate-sample-data="false" no-fetch="false":
     echo "Starting web server at http://localhost:8000"
     python3 scripts/serve.py 8000
 
+# Serve the dashboard on fictional mock data (never reads data/)
+serve-mock port="8000":
+    node scripts/generate-mock-data.mjs --out mock-data
+    python3 scripts/serve.py {{port}} --data-dir mock-data --generated-dir mock-data/web-data
+
+# Generate fictional mock data into mock-data/ (safe: refuses to write into data/)
+mock-data:
+    node scripts/generate-mock-data.mjs --out mock-data
+
+# Run all tests (mock data only)
+test:
+    node --test 'test/js/*.test.mjs'
+    python3 -m pytest -q test/py
+
+# Browser smoke test on mock data (needs Playwright + Chromium)
+test-browser:
+    node test/e2e/smoke.mjs
+
 # Fetch S&P 500 annual returns and write to web/data/sp500_returns.json
 fetch-index-returns:
     python3 scripts/fetch-index-returns.py

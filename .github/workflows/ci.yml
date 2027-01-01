@@ -1,0 +1,51 @@
+name: CI
+
+# Runs on fictional mock data only. Nothing here can reach real data:
+# the data/ folder is git-ignored, and tests refuse to write to it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Python test tools
+        run: pip install pytest pyyaml
+      - name: JavaScript tests (mock data generator, dashboard data processing)
+        run: node --test 'test/js/*.test.mjs'
+      - name: Python tests (database import/export, dev server, repo guard)
+        run: python -m pytest -q test/py
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Open the dashboard on mock data
+        run: node test/e2e/smoke.mjs
+        env:
+          SCREENSHOT_DIR: screenshots
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshots
+          path: screenshots/
