@@ -187,6 +187,20 @@ def test_refresh_stores_results_and_survives_failures(tmp_path, capfd):
     assert stored('position_info.json') == {'VTI': {'name': 'x'}}
 
 
+def test_a_script_gets_what_is_known_so_far(tmp_path):
+    path = str(tmp_path / 'market.db')
+    conn = market.connect(path)
+    market.set_tickers(conn, ['VTI'])
+    market.set_document(conn, 'position_holdings.json', {'VTI': {'AAA': 0.9}})
+    scripts = fake_scripts(tmp_path / 's', fetch_position_holdings="""
+import json
+f = out / 'position_holdings.json'
+f.write_text(json.dumps({'VTI': {**json.loads(f.read_text())['VTI'], 'BBB': 0.1}}))
+""")
+    refresh.refresh(path, scripts)
+    assert json.loads(market.get_document(conn, 'position_holdings.json')) == {'VTI': {'AAA': 0.9, 'BBB': 0.1}}
+
+
 def test_the_daily_refresh_waits_for_tickers(tmp_path, monkeypatch):
     path, runs = str(tmp_path / 'market.db'), []
     monkeypatch.setattr(refresh, 'refresh', lambda p: runs.append(p) or ([], []))

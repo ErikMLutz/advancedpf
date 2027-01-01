@@ -48,6 +48,9 @@ def refresh(path, scripts_dir=SCRIPTS_DIR):
             env = {**os.environ, 'ADVANCEDPF_DATA_DIR': data_dir, 'ADVANCEDPF_GENERATED_DIR': out_dir,
                    'ADVANCEDPF_MARKET_DB': os.path.abspath(path), 'HOME': tmp, 'XDG_CACHE_HOME': os.path.join(tmp, 'cache')}
             for script, outputs in SCRIPTS.items():
+                for name in outputs:  # what is known so far, for a script that can keep some of it
+                    with open(os.path.join(out_dir, name), 'w') as f:
+                        f.write(market.get_document(conn, name) or '{}')
                 try:
                     subprocess.run([sys.executable, os.path.join(scripts_dir, script)], env=env, check=True,
                                    timeout=SCRIPT_TIMEOUT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

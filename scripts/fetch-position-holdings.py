@@ -5,7 +5,7 @@ Reads data/positions.csv for unique tickers.
 
 Holdings sources (tried in order):
   1. Vanguard API  – full holdings with pagination (Vanguard ETFs)
-  2. SEC N-PORT + OpenFIGI – top 600 holdings by weight from the fund's
+  2. SEC N-PORT + OpenFIGI – top 250 holdings by weight from the fund's
      most recent NPORT-P filing; CUSIPs mapped to tickers via OpenFIGI
 
 Outputs:
@@ -23,7 +23,9 @@ Requires: pip install yfinance requests
 
 import csv
 import json
+import math
 import os
+import random
 import re
 import time
 import sys
@@ -42,8 +44,13 @@ SECTORS_OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 
 
 SEC_HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; personal-finance-dashboard; contact@example.com)'}
 NPORT_NS = {'n': 'http://www.sec.gov/edgar/nport'}
-# Fetch top N holdings from N-PORT; covers 90%+ for most broad market funds
-NPORT_HOLDING_LIMIT = 600
+# Look up the top N holdings from N-PORT: most of a broad fund's weight, in about a minute per fund
+NPORT_HOLDING_LIMIT = 250
+# OpenFIGI without an API key: 10 lookups per request, 25 requests per minute, for all threads together
+FIGI_BATCH = 10
+FIGI_WAIT = 2.5
+# Stop looking up after this long and use yfinance for the rest, so the run always finishes: the server allows 30 minutes
+FIGI_BUDGET = 15 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +156,7 @@ def _get_latest_nport_accession(series_id):
     """Return the accession number string for the most recent NPORT-P for a series."""
     url = (f'https://www.sec.gov/cgi-bin/browse-edgar'
            f'?action=getcompany&company=&CIK={series_id}'
-           f'&type=NPORT-P&dateb=&owner=include&count=5')
+           f'&type=NPORT-P&dateb=&owner=include&count=10')  # the SEC refuses anything below 10
     r = requests.get(url, headers=SEC_HEADERS, timeout=20)
     r.raise_for_status()
     # Accession numbers appear as 18-digit strings in the HTML
@@ -157,59 +164,59 @@ def _get_latest_nport_accession(series_id):
     return matches[0] if matches else None
 
 
+_figi_lock = threading.Lock()
+_figi_cache = {}  # {cusip: ticker_or_None}; funds share many holdings
+_figi_deadline = None
+
+
+class LookupStopped(Exception):
+    """Some of a fund's tickers couldn't be looked up, so its list of holdings would have holes."""
+
+
+def _figi_lookup(batch):
+    """Look up one batch, with one retry. Raises LookupStopped if that fails too."""
+    global _figi_deadline
+    if _figi_deadline is None:
+        _figi_deadline = time.monotonic() + FIGI_BUDGET
+    payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
+    for wait_after_refusal in (60, None):
+        if time.monotonic() > _figi_deadline:
+            break
+        status = None
+        try:
+            r = requests.post('https://api.openfigi.com/v3/mapping', json=payload, timeout=20)
+            status = r.status_code
+            r.raise_for_status()
+            found = {c: _figi_ticker(item.get('data') or []) for c, item in zip(batch, r.json(), strict=True)}
+            time.sleep(FIGI_WAIT)
+            return found
+        except Exception as e:  # also a reply that isn't what it should be
+            tprint(f'    OpenFIGI: {type(e).__name__} {status or ""}')
+        if status == 429 and wait_after_refusal is None:
+            _figi_deadline = -math.inf  # still refused after a minute: leave it alone for this run
+        time.sleep(wait_after_refusal if status == 429 and wait_after_refusal else FIGI_WAIT)
+    raise LookupStopped
+
+
+def _figi_ticker(matches):
+    """Prefer the composite (primary) US equity entry, then any equity, then anything."""
+    equities = [d for d in matches if d.get('marketSector') == 'Equity']
+    primary = [d for d in equities if d.get('figi') == d.get('compositeFIGI')]
+    american = [d for d in primary if d.get('exchCode') == 'US']
+    best = american or primary or equities or matches
+    return best[0].get('ticker') if best else None
+
+
 def _cusips_to_tickers(cusips):
     """
     Map a list of CUSIPs to ticker symbols via the OpenFIGI API.
-    Returns {cusip: ticker_or_None}.
-    Rate limit: 25 requests/minute without an API key.
+    Returns {cusip: ticker_or_None}. One fund at a time, to stay within the rate limit.
     """
-    result = {}
-    batch_size = 100
-    batches = [cusips[i:i + batch_size] for i in range(0, len(cusips), batch_size)]
-
-    for batch_num, batch in enumerate(batches):
-        if batch_num > 0:
-            time.sleep(2.5)  # stay within 25 req/min rate limit
-
-        payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
-        try:
-            r = requests.post('https://api.openfigi.com/v3/mapping',
-                              json=payload,
-                              headers={'Content-Type': 'application/json'},
-                              timeout=20)
-            if r.status_code == 429:
-                tprint('    OpenFIGI rate limit hit, waiting 60s...')
-                time.sleep(60)
-                r = requests.post('https://api.openfigi.com/v3/mapping',
-                                  json=payload,
-                                  headers={'Content-Type': 'application/json'},
-                                  timeout=20)
-            if not r.ok:
-                for c in batch:
-                    result[c] = None
-                continue
-
-            for i, item in enumerate(r.json()):
-                data = item.get('data', [])
-                # Prefer the composite (primary) US equity entry
-                primary = next(
-                    (d for d in data
-                     if d.get('figi') == d.get('compositeFIGI')
-                     and d.get('marketSector') == 'Equity'),
-                    None
-                )
-                if not primary:
-                    primary = next(
-                        (d for d in data if d.get('marketSector') == 'Equity'),
-                        data[0] if data else None
-                    )
-                result[batch[i]] = primary.get('ticker') if primary else None
-        except Exception as e:
-            tprint(f'    OpenFIGI batch error: {e}')
-            for c in batch:
-                result[c] = None
-
-    return result
+    with _figi_lock:
+        todo = [c for c in dict.fromkeys(cusips) if c not in _figi_cache]
+        for i in range(0, len(todo), FIGI_BATCH):
+            _figi_cache.update(_figi_lookup(todo[i:i + FIGI_BATCH]))
+        return {c: _figi_cache[c] for c in cusips}
 
 
 def fetch_nport_holdings(ticker):
@@ -241,11 +248,11 @@ def fetch_nport_holdings(ticker):
         pct = float(h.findtext('n:pctVal', namespaces=NPORT_NS) or 0)
         cusip = h.findtext('n:cusip', namespaces=NPORT_NS)
         name = h.findtext('n:name', namespaces=NPORT_NS) or ''
-        if pct > 0:
+        if 0 < pct < math.inf:
             rows.append((pct, cusip, name))
 
     # Sort by weight descending, take top N
-    rows.sort(reverse=True)
+    rows.sort(key=lambda row: row[0], reverse=True)
     rows = rows[:NPORT_HOLDING_LIMIT]
 
     if not rows:
@@ -285,7 +292,7 @@ def fetch_yfinance_holdings(ticker):
         for symbol, row in th.iterrows():
             # yfinance returns 'Holding Percent' as a fraction (e.g. 0.172 = 17.2%)
             pct = row.get('Holding Percent') if hasattr(row, 'get') else row['Holding Percent']
-            if pct is not None and symbol:
+            if symbol and pct is not None and math.isfinite(float(pct)):
                 result[str(symbol)] = float(pct)
         return result if result else None
     except Exception:
@@ -321,15 +328,26 @@ def fetch_holdings(ticker):
     if vanguard:
         return vanguard, 'vanguard'
 
-    nport = fetch_nport_holdings(ticker)
-    if nport:
-        return nport, 'nport'
-
+    try:
+        nport = fetch_nport_holdings(ticker)
+    except Exception as e:  # whatever goes wrong with one fund, the others still get theirs
+        tprint(f'  {ticker}: N-PORT lookup failed ({type(e).__name__}), trying yfinance')
+        nport = None
     yfin = fetch_yfinance_holdings(ticker)
+    # Holdings without a known ticker are left out, so N-PORT can cover less than yfinance's top 10
+    if nport and sum(nport.values()) >= sum((yfin or {}).values()):
+        return nport, 'nport'
     if yfin:
         return yfin, 'yfinance'
 
     return {}, 'none'
+
+
+def keep_fuller(holdings, source, existing):
+    """A full list always counts. Without one there are only the largest few, so an earlier, longer list stays."""
+    existing = existing or {}
+    longer = len(existing) > len(holdings) and sum(existing.values()) > sum(holdings.values())
+    return existing if longer and source not in ('vanguard', 'nport') else holdings
 
 
 def main():
@@ -355,7 +373,8 @@ def main():
 
     def process_ticker(ticker):
         holdings, source = fetch_holdings(ticker)
-        sectors = fetch_sector_weightings(ticker)
+        holdings = keep_fuller(holdings, source, existing_holdings.get(ticker))
+        sectors = fetch_sector_weightings(ticker) or existing_sectors.get(ticker) or {}
         if holdings:
             coverage = sum(holdings.values()) * 100
             tprint(f'  {ticker}: {len(holdings)} holdings ({coverage:.0f}% coverage) via {source}'
@@ -365,6 +384,7 @@ def main():
                    + (f', {len(sectors)} sectors' if sectors else ''))
         return ticker, holdings, sectors
 
+    random.shuffle(positions)  # if time runs out, it isn't the same funds that miss out every day
     with ThreadPoolExecutor(max_workers=6) as executor:
         futures = {executor.submit(process_ticker, t): t for t in positions}
         for future in as_completed(futures):
