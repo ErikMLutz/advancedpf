@@ -5,7 +5,7 @@ Reads data/positions.csv for unique tickers.
 
 Holdings sources (tried in order):
   1. Vanguard API  – full holdings with pagination (Vanguard ETFs)
-  2. SEC N-PORT + OpenFIGI – top 600 holdings by weight from the fund's
+  2. SEC N-PORT + OpenFIGI – top 250 holdings by weight from the fund's
      most recent NPORT-P filing; CUSIPs mapped to tickers via OpenFIGI
 
 Outputs:
@@ -42,8 +42,11 @@ SECTORS_OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 
 
 SEC_HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; personal-finance-dashboard; contact@example.com)'}
 NPORT_NS = {'n': 'http://www.sec.gov/edgar/nport'}
-# Fetch top N holdings from N-PORT; covers 90%+ for most broad market funds
-NPORT_HOLDING_LIMIT = 600
+# Look up the top N holdings from N-PORT: most of a broad fund's weight, in about a minute per fund
+NPORT_HOLDING_LIMIT = 250
+# OpenFIGI without an API key: 10 lookups per request, 25 requests per minute, for all threads together
+FIGI_BATCH = 10
+FIGI_WAIT = 2.5
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +152,7 @@ def _get_latest_nport_accession(series_id):
     """Return the accession number string for the most recent NPORT-P for a series."""
     url = (f'https://www.sec.gov/cgi-bin/browse-edgar'
            f'?action=getcompany&company=&CIK={series_id}'
-           f'&type=NPORT-P&dateb=&owner=include&count=5')
+           f'&type=NPORT-P&dateb=&owner=include&count=10')  # the SEC refuses anything below 10
     r = requests.get(url, headers=SEC_HEADERS, timeout=20)
     r.raise_for_status()
     # Accession numbers appear as 18-digit strings in the HTML
@@ -157,59 +160,47 @@ def _get_latest_nport_accession(series_id):
     return matches[0] if matches else None
 
 
+_figi_lock = threading.Lock()
+_figi_cache = {}  # {cusip: ticker_or_None}; funds share many holdings
+
+
+def _figi_post(payload):
+    r = requests.post('https://api.openfigi.com/v3/mapping', json=payload, timeout=20)
+    time.sleep(FIGI_WAIT)
+    return r
+
+
+def _figi_ticker(matches):
+    """Prefer the composite (primary) US equity entry, then any equity, then anything."""
+    equities = [d for d in matches if d.get('marketSector') == 'Equity']
+    primary = [d for d in equities if d.get('figi') == d.get('compositeFIGI')]
+    american = [d for d in primary if d.get('exchCode') == 'US']
+    best = american or primary or equities or matches
+    return best[0].get('ticker') if best else None
+
+
 def _cusips_to_tickers(cusips):
     """
     Map a list of CUSIPs to ticker symbols via the OpenFIGI API.
-    Returns {cusip: ticker_or_None}.
-    Rate limit: 25 requests/minute without an API key.
+    Returns {cusip: ticker_or_None}. One fund at a time, to stay within the rate limit.
     """
-    result = {}
-    batch_size = 100
-    batches = [cusips[i:i + batch_size] for i in range(0, len(cusips), batch_size)]
-
-    for batch_num, batch in enumerate(batches):
-        if batch_num > 0:
-            time.sleep(2.5)  # stay within 25 req/min rate limit
-
-        payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
-        try:
-            r = requests.post('https://api.openfigi.com/v3/mapping',
-                              json=payload,
-                              headers={'Content-Type': 'application/json'},
-                              timeout=20)
-            if r.status_code == 429:
-                tprint('    OpenFIGI rate limit hit, waiting 60s...')
-                time.sleep(60)
-                r = requests.post('https://api.openfigi.com/v3/mapping',
-                                  json=payload,
-                                  headers={'Content-Type': 'application/json'},
-                                  timeout=20)
-            if not r.ok:
-                for c in batch:
-                    result[c] = None
-                continue
-
-            for i, item in enumerate(r.json()):
-                data = item.get('data', [])
-                # Prefer the composite (primary) US equity entry
-                primary = next(
-                    (d for d in data
-                     if d.get('figi') == d.get('compositeFIGI')
-                     and d.get('marketSector') == 'Equity'),
-                    None
-                )
-                if not primary:
-                    primary = next(
-                        (d for d in data if d.get('marketSector') == 'Equity'),
-                        data[0] if data else None
-                    )
-                result[batch[i]] = primary.get('ticker') if primary else None
-        except Exception as e:
-            tprint(f'    OpenFIGI batch error: {e}')
-            for c in batch:
-                result[c] = None
-
-    return result
+    with _figi_lock:
+        todo = [c for c in dict.fromkeys(cusips) if c not in _figi_cache]
+        for i in range(0, len(todo), FIGI_BATCH):
+            batch = todo[i:i + FIGI_BATCH]
+            payload = [{'idType': 'ID_CUSIP', 'idValue': c} for c in batch]
+            try:
+                r = _figi_post(payload)
+                if r.status_code == 429:
+                    tprint('    OpenFIGI rate limit hit, waiting 60s...')
+                    time.sleep(60)
+                    r = _figi_post(payload)
+                r.raise_for_status()
+                for cusip, item in zip(batch, r.json()):
+                    _figi_cache[cusip] = _figi_ticker(item.get('data', []))
+            except (requests.RequestException, ValueError) as e:
+                tprint(f'    OpenFIGI batch error: {type(e).__name__}')
+        return {c: _figi_cache.get(c) for c in cusips}
 
 
 def fetch_nport_holdings(ticker):
@@ -321,11 +312,16 @@ def fetch_holdings(ticker):
     if vanguard:
         return vanguard, 'vanguard'
 
-    nport = fetch_nport_holdings(ticker)
-    if nport:
-        return nport, 'nport'
-
+    try:
+        nport = fetch_nport_holdings(ticker)
+    except (requests.RequestException, ET.ParseError, ValueError, KeyError) as e:
+        # One refused lookup must not cost every other position its holdings and sectors
+        tprint(f'  {ticker}: SEC lookup failed ({type(e).__name__}), trying yfinance')
+        nport = None
     yfin = fetch_yfinance_holdings(ticker)
+    # Holdings without a known ticker are left out, so N-PORT can cover less than yfinance's top 10
+    if nport and sum(nport.values()) >= sum((yfin or {}).values()):
+        return nport, 'nport'
     if yfin:
         return yfin, 'yfinance'
 
