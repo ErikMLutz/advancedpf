@@ -161,8 +161,9 @@ test('a list of holdings that adds up to more than the fund takes nothing away',
 });
 
 test('what the sectors of a fund do not cover is other', () => {
-    const rows = plain(ctx.computeSectorPositions({ retirement: [{ label: 'F', value: 1000 }], nonRetirement: [] }, { F: { tech: 0.4 } }));
-    assert.deepEqual(rows, [{ label: 'other', value: 600 }, { label: 'tech', value: 400 }]);
+    const sectors = tech => plain(ctx.computeSectorPositions({ retirement: [{ label: 'F', value: 1000 }], nonRetirement: [] }, { F: { tech } }));
+    assert.deepEqual(sectors(0.4), [{ label: 'other', value: 600 }, { label: 'tech', value: 400 }]);
+    near(sectors(0.99).find(r => r.label === 'other').value, 10);
 });
 
 // Bank 100, a forgotten account 70, and -300 still owed on a house that was sold: the page shows all three, as net worth does.
@@ -171,9 +172,12 @@ test('every balance in net worth is somewhere in the accounts table', () => {
         ['2026-03-01', 'house', 0], ['2026-03-01', 'mortgage', -300])], MANIFEST, []));
     assert.deepEqual(table.other.map(r => [r.account, r.value, r.oldBalance]), [['forgotten', 70, '2023-05'], ['mortgage', -300, null]]);
     assert.equal(table.nonRetirementTotal + table.retirementTotal + table.otherTotal, -130);
+    const owned = plain(ctx.computeAccountsTable([snapshot(['2026-03-01', 'house', 500], ['2026-03-01', 'mortgage', -300])], MANIFEST, []));
+    assert.deepEqual(owned.other, []); // the mortgage is already under its house
 });
 
 test('planned payments are not sent to ProjectionLab as history', () => {
     const raw = { cash: [row('2026-02-01', 'bank', 100)], debt: [row('2040-01-01', 'mortgage', 0)] };
     assert.equal(plain(ctx.computeProgressHistory(raw, MANIFEST)).length, 1);
+    assert.equal(plain(ctx.computeProgressHistory({ cash: [row('2026-03-31', 'bank', 1)] }, MANIFEST)).length, 1); // this month is
 });

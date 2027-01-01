@@ -704,8 +704,7 @@ function getAccountsWithMetadata(sources, manifest, currentMonthOnly = true, mon
         const meta = manifest.find(m => m.account === row.account);
 
         if (!meta) {
-            console.warn(`Account "${row.account}" not found in manifest`);
-            return null;
+            return null; // the accounts table lists it under "also in net worth"
         }
 
         return {
@@ -770,7 +769,7 @@ function computeSavingsAllocation(savingsRows, manifest) {
         const [year, account] = key.split('|');
         const meta = manifest.find(m => m.account === account);
         if (!meta) {
-            console.warn(`Account "${account}" in savings.csv not found in manifest`);
+            console.warn('An account in savings.csv is not in manifest.yaml'); // no account names in the console
             return null;
         }
         return { year, amount, category: categorizeAccount(meta) };
@@ -1282,7 +1281,8 @@ function computeUnderlyingPositions(positionsData, positionHoldings) {
             Object.entries(holdings).forEach(([symbol, pct]) => {
                 underlyingMap[symbol] = (underlyingMap[symbol] || 0) + value * pct;
             });
-            notListed += value * Math.max(0, 1 - Object.values(holdings).reduce((sum, pct) => sum + pct, 0));
+            const rest = 1 - Object.values(holdings).reduce((sum, pct) => sum + pct, 0);
+            if (rest > 0.001) notListed += value * rest; // less is rounding
         } else {
             underlyingMap[ticker] = (underlyingMap[ticker] || 0) + value;
         }

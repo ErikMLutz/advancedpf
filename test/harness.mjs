@@ -59,8 +59,10 @@ const SCENARIOS = {
             }
             fs.appendFileSync(path.join(dir, 'cash.csv'), '2024-02-29,/oldbank/forgotten,1234.50\n');
         },
-        verify: ({ newestEntries, oldBalances }) => (newestEntries === 1 && oldBalances.length === 2)
-            || `${newestEntries} accounts have an entry in the newest month, not 1, and ${oldBalances.length} say their balance is old, not 2`,
+        verify: ({ newestEntries, oldBalances }) => [
+            newestEntries !== 1 && `${newestEntries} accounts have an entry in the newest month, not 1`,
+            oldBalances.length !== 2 && `${oldBalances.length} accounts say their balance is old, not 2`,
+        ].filter(Boolean).join(' and ') || true,
     },
     'first-visit': { about: 'nothing has been set up', vault: false },
 };
@@ -129,6 +131,8 @@ const describe = page => page.evaluate(() => {
             return [canvas.id, seen(note) ? `says "${note.innerText}"` : !seen(canvas) ? 'hidden' : drawn ? 'drawn' : 'BLANK'];
         })),
         netWorth,
+        historyStart: app.netWorthData?.months[0],
+        oldestEntry: entries.length ? new Date(Math.min(...entries.map(e => e.date))).toLocaleDateString('en-CA').slice(0, 7) : undefined,
         oldBalances: [...document.querySelectorAll('#accounts-section td')].filter(seen).map(td => td.innerText).filter(t => t.includes('last entry')),
         wider: document.documentElement.scrollWidth - innerWidth,
     };
@@ -170,7 +174,7 @@ async function look(browser, name, screen) {
             await page.getByText('Loading Financial Data').waitFor({ state: 'hidden' });
             await page.waitForFunction(() => window.Chart.getChart('netWorthChart'));
             // Not by its button: the years in the middle are behind "···"
-            if (args.year) await page.evaluate(y => window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).setYear(Number(y)), args.year);
+            if (args.year) await page.evaluate(y => window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).setYear(y), args.year);
             if (args.theme) await pickTheme(page, args.theme);
             await page.waitForTimeout(1500); // the charts' opening animation
         }
@@ -198,8 +202,9 @@ async function look(browser, name, screen) {
     for (const [id, how] of Object.entries(report?.charts ?? {})) {
         if (how === 'BLANK' && (args.year || args.do)) problems.push(`${id} is blank and doesn't say why`);
     }
-    const verdict = report && scenario.verify ? scenario.verify(report) : true;
+    const verdict = report && scenario.verify && !args.year && !args.do ? scenario.verify(report) : true;
     if (verdict !== true) problems.push(`this isn't the situation it should be: ${verdict}`);
+    if (report?.historyStart !== report?.oldestEntry) problems.push(`the history starts in ${report.historyStart}, but the oldest entry is from ${report.oldestEntry}`);
     const worths = Object.values(report?.netWorth ?? {});
     if (Math.max(...worths) - Math.min(...worths) > 1) problems.push(`net worth differs: ${JSON.stringify(report.netWorth)}`);
     if (report?.wider > 1) problems.push(`the page is ${report.wider}px wider than the screen`);
