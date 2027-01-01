@@ -26,10 +26,10 @@ serve-mock-db port="8000":
     #!/usr/bin/env bash
     set -e
     node scripts/generate-mock-data.mjs --out mock-data
-    rm -f mock-data/private.db mock-data/market.db
+    rm -f mock-data/private.db mock-data/market.db mock-data/inbox.db
     export PYTHONPATH=server
     python3 -m advancedpf_server market-data --market-db mock-data/market.db --from mock-data/web-data
-    python3 -m advancedpf_server serve --db mock-data/private.db --port {{port}} --no-sign-in --mock &
+    python3 -m advancedpf_server serve --db mock-data/private.db --inbox-db mock-data/inbox.db --port {{port}} --no-sign-in --mock &
     trap 'kill %1' EXIT
     node scripts/fill-mock-vault.mjs http://localhost:{{port}} mock-data
     wait

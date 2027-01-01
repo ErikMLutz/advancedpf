@@ -26,6 +26,9 @@
     <script src="js/passkey.js"></script>
     <script src="js/dataSource.js"></script>
     <script src="js/importFolder.js"></script>
+    <script src="js/editFiles.js"></script>
+    <script src="js/inbox.js"></script>
+    <script src="js/entries.js"></script>
     <script src="js/unlock.js"></script>
     <script src="js/dataLoader.js"></script>
     <script src="js/dataProcessing.js"></script>
@@ -181,8 +184,21 @@
                 </svg>
             </a>
 
+            <!-- Entries Button: only on the hosted server, where entries can be saved -->
+            <button x-show="usesVault" x-cloak @click="entriesOpen = true"
+                    :style="`color: ${textColor};`"
+                    :aria-label="reviewCount ? `add entries, ${reviewCount} to review` : 'add entries'"
+                    class="relative p-3 hover:opacity-70 transition-opacity duration-200">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-7 h-7">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                <span x-show="reviewCount" x-text="reviewCount"
+                      class="absolute top-1 right-1 min-w-5 h-5 px-1 rounded-full text-xs flex items-center justify-center"
+                      :style="{ backgroundColor: theme.classified.accent, color: theme.classified.background }"></span>
+            </button>
+
             <!-- Settings Button (Pines Pattern) -->
-            <button @click="settingsOpen = true"
+            <button @click="settingsOpen = true" aria-label="settings"
                     :style="`color: ${textColor};`"
                     class="p-3 hover:opacity-70 transition-opacity duration-200">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-7 h-7">
@@ -191,6 +207,122 @@
                 </svg>
             </button>
         </div>
+
+        <!-- Entries: add to the data by hand, and check the card payments Claude recorded (js/entries.js) -->
+        <template x-teleport="body">
+            <div x-show="entriesOpen" x-data="entries" x-init="$watch('entriesOpen', opened => opened && open())"
+                 @inbox-changed="reviewCount = $event.detail"
+                 @keydown.escape.window="entriesOpen = false"
+                 x-trap.inert.noscroll="entriesOpen"
+                 class="fixed inset-0 z-50 overflow-y-auto"
+                 :style="{ backgroundColor, color: textColor }"
+                 x-cloak>
+                <div class="relative w-full min-h-screen max-w-2xl mx-auto px-8 py-8 space-y-10">
+                    <button @click="entriesOpen = false" aria-label="close"
+                            class="fixed top-6 right-6 flex justify-center items-center w-10 h-10 hover:opacity-70 transition-opacity duration-200 z-10">
+                        <svg class="w-6 h-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                    <h2 class="text-4xl font-light">Entries</h2>
+
+                    <p x-show="inboxError" role="alert" class="font-light" x-text="inboxError"></p>
+
+                    <section x-show="review.length" aria-label="to review" class="space-y-6">
+                        <h3 class="text-lg font-light">card payments to review</h3>
+                        <template x-for="item in review" :key="item.id">
+                            <div class="p-4 rounded space-y-3 font-light" :style="`background-color: ${theme.classified.backgroundAlt};`">
+                                <div>
+                                    <div x-text="item.title"></div>
+                                    <div class="text-sm opacity-70 break-words" x-text="item.card"></div>
+                                    <div class="text-sm" :style="`color: ${theme.classified.chartWarn};`" x-text="item.reason"></div>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <select x-show="item.payment" x-model="item.account" aria-label="card" class="flex-1 min-w-40 px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                        <option value="">pick the card</option>
+                                        <template x-for="o in item.options" :key="o.name"><option :value="o.name" :selected="o.name === item.account" x-text="o.title"></option></template>
+                                    </select>
+                                    <button x-show="item.payment" @click="accept(item)" :disabled="busy" class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50" :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">add</button>
+                                    <button @click="dismiss(item)" :disabled="busy" class="text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity disabled:opacity-50">leave out</button>
+                                </div>
+                            </div>
+                        </template>
+                    </section>
+
+                    <section aria-label="add" class="space-y-6">
+                        <div class="flex flex-wrap gap-2">
+                            <template x-for="k in kinds" :key="k">
+                                <button @click="message = ''; undoFiles = null; pick(k)" x-text="k" :aria-pressed="k === kind"
+                                        class="px-3 py-1.5 text-sm font-light border rounded hover:opacity-70 transition-opacity"
+                                        :style="`border-color: ${k === kind ? theme.classified.accent : theme.classified.backgroundAlt};`"></button>
+                            </template>
+                        </div>
+
+                        <form @submit.prevent="save()" class="space-y-4" autocomplete="off">
+                            <template x-if="kind === 'balances'">
+                                <div class="space-y-4">
+                                    <label class="block text-sm font-light"><span class="block mb-1 opacity-70">date</span>
+                                        <input type="date" name="date" x-model="typed.date" @change="showBalances()" class="w-full px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                    </label>
+                                    <p class="text-sm font-light opacity-70">fill in the ones you have. a loan is what you still owe.</p>
+                                    <template x-for="b in balances" :key="b.name">
+                                        <label class="flex items-center justify-between gap-4 font-light">
+                                            <span class="min-w-0">
+                                                <span class="block break-words" x-text="b.title"></span>
+                                                <span class="block text-sm opacity-70 whitespace-nowrap" x-text="b.last ? `${money(b.last.value)} on ${b.last.date}` : 'no balance yet'"></span>
+                                            </span>
+                                            <input type="text" inputmode="decimal" :name="b.name" x-model="b.typed" class="w-32 shrink-0 text-right px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                        </label>
+                                    </template>
+                                </div>
+                            </template>
+                            <template x-for="f in fields" :key="`${kind} ${f.name}`">
+                                <label class="block text-sm font-light"><span class="block mb-1 opacity-70" x-text="f.label"></span>
+                                    <template x-if="f.type === 'account'">
+                                        <select :name="f.name" x-model="typed[f.name]" class="w-full px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                            <option value="">pick one</option>
+                                            <template x-for="a in accounts" :key="a.name"><option :value="a.name" :selected="a.name === typed[f.name]" x-text="a.title"></option></template>
+                                        </select>
+                                    </template>
+                                    <template x-if="f.type !== 'account'">
+                                        <input :type="f.type === 'date' ? 'date' : 'text'" :name="f.name" x-model="typed[f.name]" :placeholder="hint(f.name)"
+                                               :inputmode="f.type === 'amount' ? 'decimal' : f.type === 'year' ? 'numeric' : 'text'" class="w-full px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                    </template>
+                                </label>
+                            </template>
+                            <button type="submit" :disabled="busy"
+                                    class="px-5 py-2 font-light rounded hover:opacity-70 transition-opacity disabled:opacity-50"
+                                    :style="`background-color: ${theme.classified.accent}; color: ${theme.classified.background};`">save</button>
+                        </form>
+                    </section>
+
+                    <div x-show="message" role="status" class="font-light space-y-1">
+                        <p><span x-text="message"></span> <button x-show="undoFiles" @click="undo()" :disabled="busy" class="text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity disabled:opacity-50">undo</button></p>
+                        <template x-for="problem in problems"><p class="text-sm opacity-70" x-text="problem"></p></template>
+                    </div>
+
+                    <section x-show="recent.length" aria-label="added from email" class="space-y-3">
+                        <h3 class="text-lg font-light">added from email</h3>
+                        <template x-for="item in recent" :key="item.id">
+                            <div class="flex items-center justify-between gap-4 font-light">
+                                <span class="min-w-0 break-words" x-text="item.text"></span>
+                                <button @click="remove(item)" :disabled="busy" class="text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity disabled:opacity-50">remove</button>
+                            </div>
+                        </template>
+                    </section>
+
+                    <section x-show="cards.length" aria-label="known cards" class="space-y-3">
+                        <h3 class="text-lg font-light">known cards</h3>
+                        <template x-for="item in cards" :key="item.key">
+                            <div class="flex items-center justify-between gap-4 font-light">
+                                <span class="min-w-0 break-words" x-text="item.text"></span>
+                                <button @click="forget(item)" :disabled="busy" class="text-sm font-light underline opacity-70 hover:opacity-100 transition-opacity disabled:opacity-50">forget</button>
+                            </div>
+                        </template>
+                    </section>
+                </div>
+            </div>
+        </template>
 
         <!-- Settings Modal (Pines Full-Screen Modal) -->
         <template x-teleport="body">
@@ -842,7 +974,7 @@
                                         <div class="flex items-center justify-between gap-4">
                                             <div>
                                                 <div class="font-light">Update from a folder</div>
-                                                <div class="text-sm opacity-70">Check, encrypt and save your data files again</div>
+                                                <div class="text-sm opacity-70">Replaces the saved files, including entries added here</div>
                                             </div>
                                             <label class="cursor-pointer">
                                                 <span class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap" :style="`border-color: ${theme.classified.backgroundAlt};`">pick folder</span>
@@ -862,6 +994,38 @@
                                                 <div class="text-sm opacity-70">Also happens after 15 minutes without use</div>
                                             </div>
                                             <button @click="lock()" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap" :style="`border-color: ${theme.classified.backgroundAlt};`">lock now</button>
+                                        </div>
+                                        <div x-show="message" role="status" class="font-light space-y-1">
+                                            <p x-text="message"></p>
+                                            <template x-for="problem in problems"><p class="text-sm opacity-70" x-text="problem"></p></template>
+                                        </div>
+                                    </div>
+                                    <div class="mt-10 space-y-4" x-data="fileEditor">
+                                        <div class="flex items-center justify-between gap-4">
+                                            <div>
+                                                <div class="font-light">Download</div>
+                                                <div class="text-sm opacity-70">All data files in a zip. They are not encrypted once downloaded</div>
+                                            </div>
+                                            <button @click="downloadAll()" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap disabled:opacity-50" :style="`border-color: ${theme.classified.backgroundAlt};`">download all</button>
+                                        </div>
+                                        <div>
+                                            <div class="font-light">Edit a file</div>
+                                            <div class="text-sm opacity-70">Correct or remove rows, change accounts or the budget, or go back to an earlier version</div>
+                                        </div>
+                                        <select x-model="name" @change="open()" aria-label="file" class="w-full px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                            <option value="">pick a file</option>
+                                            <template x-for="n in names" :key="n"><option :value="n" x-text="n"></option></template>
+                                        </select>
+                                        <div x-show="name" class="space-y-4">
+                                            <select x-show="versions.length" x-model="version" @change="openVersion()" aria-label="version" class="w-full px-3 py-2 text-base font-light border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`">
+                                                <template x-for="(v, i) in versions" :key="v.version"><option :value="v.version" x-text="`${new Date(v.saved_at).toLocaleString()}${i ? '' : ' (newest)'}`"></option></template>
+                                            </select>
+                                            <textarea x-model="text" rows="16" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="contents"
+                                                      class="w-full px-3 py-2 text-base font-mono border rounded outline-none" :style="`background-color: ${theme.classified.background}; border-color: ${theme.classified.backgroundAlt}; color: ${theme.classified.text};`"></textarea>
+                                            <div class="flex items-center gap-3">
+                                                <button @click="save()" :disabled="busy" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap disabled:opacity-50" :style="`border-color: ${theme.classified.backgroundAlt};`">save</button>
+                                                <button @click="download()" class="px-4 py-2 text-sm font-light border hover:opacity-70 transition-opacity whitespace-nowrap disabled:opacity-50" :style="`border-color: ${theme.classified.backgroundAlt};`">download</button>
+                                            </div>
                                         </div>
                                         <div x-show="message" role="status" class="font-light space-y-1">
                                             <p x-text="message"></p>

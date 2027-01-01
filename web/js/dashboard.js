@@ -25,6 +25,8 @@ document.addEventListener('alpine:init', () => {
         },
         settingsOpen: false,
         usesVault: false,
+        entriesOpen: false,
+        reviewCount: 0, // card payments waiting for the owner
         printMode: false,
         loading: true,
         loadingProgress: 0,
@@ -119,6 +121,18 @@ document.addEventListener('alpine:init', () => {
 
         async setYear(year) {
             if (!year || year === this.selectedYear) return;
+            await this.reload(year);
+        },
+
+        /** Draw the charts again if something was saved since. */
+        async showChanges() {
+            if (!dataSource.changed || this.loading) return;
+            dataSource.changed = false;
+            for (const key of ['rawData', 'budgetConfig', 'budgetIncome']) delete cache[key];
+            await this.reload(this.selectedYear);
+        },
+
+        async reload(year) {
             // Update the button and show the loading screen immediately, then yield two
             // frames so the browser paints both before the heavy reload blocks the thread.
             this.selectedYear = year;
@@ -151,6 +165,9 @@ document.addEventListener('alpine:init', () => {
 
             await dataSource.ready; // on the server, the data has to be unlocked first
             this.usesVault = dataSource.mode === 'vault';
+            this.reviewCount = inbox.review.length;
+            dataSource.changed = false; // the charts are about to be drawn from the newest data
+            for (const page of ['entriesOpen', 'settingsOpen']) this.$watch(page, open => open || this.showChanges());
             const settings = await readPrivateSettings();
             this.plApiKey = settings.plApiKey || '';
             this.plTodayMeta = settings.plTodayMeta || null;
