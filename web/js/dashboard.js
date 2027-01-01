@@ -403,11 +403,13 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 if (this.positionsData) {
-                    // Without the lists of what funds hold, these views would only repeat the funds
-                    this.underlyingPositionsData = this.positionHoldingsData && computeUnderlyingPositions(
+                    // Without the lists of what funds hold, these views would only repeat the funds.
+                    // A download in which every lookup failed leaves a file with nothing in it.
+                    const hasAny = lists => Object.values(lists ?? {}).some(list => Object.keys(list ?? {}).length);
+                    this.underlyingPositionsData = hasAny(this.positionHoldingsData) && computeUnderlyingPositions(
                         this.positionsData, this.positionHoldingsData
                     );
-                    this.sectorPositionsData = this.positionSectorsData && computeSectorPositions(
+                    this.sectorPositionsData = hasAny(this.positionSectorsData) && computeSectorPositions(
                         this.positionsData, this.positionSectorsData
                     );
                 }
