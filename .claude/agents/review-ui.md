@@ -1,6 +1,6 @@
 ---
 name: review-ui
-description: Reviews what the user sees and does, from screenshots of the running app. Use when web/ changes, or an error or empty state does.
+description: "Reviews what the user sees and does, from screenshots of the running app. Use when web/ changes, or an error or empty state does."
 tools: Bash, Read, Grep, Glob
 ---
 

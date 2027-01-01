@@ -23,35 +23,44 @@ const SCREENS = {
     phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 };
 const BUDGET = 'budgetIncomeSankeyChart';
+/** Every chart the page shows. One that is missing, hidden, or has only zeros or broken numbers is a problem. */
+const CHARTS = ['netWorthChart', 'netWorth12MonthsChart', 'assetAllocationChart', 'incomeChart', 'creditSpendingChart', 'savingsChart',
+    'taxesChart', 'retirementTaxAllocationChart', 'retirementGrowthChart', 'netWorthGrowthChart', 'portfolioPerformanceChart', BUDGET,
+    'budgetSavingsProgressChart', 'budgetSpendingProgressChart', 'budgetBaselineChart', 'positionsSingleChart', 'positions underlying', 'positions sectors'];
+const today = new Date().toLocaleDateString('en-CA'); // the page uses the local date too
+const NO_HOLDINGS = { 'positions underlying': /what your funds hold/, 'positions sectors': /what your funds hold/ };
 const removeMarket = (...names) => ({ marketDir }) => names.forEach(n => fs.rmSync(path.join(marketDir, n), { recursive: true }));
 
-/** `prepare` changes the mock files before they are encrypted; `empty` names the charts that have nothing to draw, and what they must say. */
+/** `prepare` changes the mock files before they are encrypted; `empty` names the charts that have nothing to draw, and what they must say;
+ * `verify` checks that the page really is in this situation. */
 const SCENARIOS = {
     normal: { about: 'everything is there' },
     'no-prices': {
         about: 'just after the first import: no prices or fund details have been downloaded yet',
         prepare: ({ marketDir }) => { fs.rmSync(marketDir, { recursive: true }); fs.mkdirSync(marketDir); },
-        empty: { [BUDGET]: /waiting for the share prices/ },
+        empty: { [BUDGET]: /share price .* is missing/, ...NO_HOLDINGS },
     },
     'no-holdings': {
         about: 'the download of fund holdings and sectors fails, the rest works',
         prepare: removeMarket('position_holdings.json', 'position_sectors.json'),
+        empty: NO_HOLDINGS,
     },
     'partly-updated': {
-        about: 'only one account has an entry in the newest month, and another was last updated long ago',
+        about: 'only one account has an entry in the newest month, one was last updated long ago, and one is missing from the list of accounts',
+        // Debts stay: their rows are filled in ahead of time, up to the last payment.
         prepare: ({ dir }) => {
-            for (const name of ['cash.csv', 'property.csv', 'debt.csv', 'securities.csv']) {
+            for (const name of ['cash.csv', 'property.csv', 'securities.csv', 'positions.csv']) {
                 const file = path.join(dir, name);
                 const [head, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\n');
-                // Mortgage payoff rows are after today; only past rows count as the newest month.
-                const today = new Date().toLocaleDateString('en-CA');
-                const newest = rows.map(r => r.slice(0, 7)).filter(m => m <= today.slice(0, 7)).sort().at(-1);
-                let kept = name !== 'cash.csv';
-                const left = rows.filter(r => (r.slice(0, 7) !== newest || (!kept && (kept = true)))
-                    && !(r.includes('/hsa,') && r >= `${today.slice(0, 4) - 1}-06`));
-                fs.writeFileSync(file, [head, ...left].join('\n') + '\n');
+                const newest = rows.map(r => r.slice(0, 7)).sort().at(-1);
+                const keep = name === 'cash.csv' ? rows.findIndex(r => r.startsWith(newest)) : -1;
+                fs.writeFileSync(file, [head, ...rows.filter((r, n) => (!r.startsWith(newest) || n === keep)
+                    && !(r.includes('/hsa,') && r >= `${today.slice(0, 4) - 1}-06`))].join('\n') + '\n');
             }
+            fs.appendFileSync(path.join(dir, 'cash.csv'), '2024-02-29,/oldbank/forgotten,1234.50\n');
         },
+        verify: ({ newestEntries, oldBalances }) => (newestEntries === 1 && oldBalances.length === 2)
+            || `${newestEntries} accounts have an entry in the newest month, not 1, and ${oldBalances.length} say their balance is old, not 2`,
     },
     'first-visit': { about: 'nothing has been set up', vault: false },
 };
@@ -75,7 +84,7 @@ const url = `http://localhost:${args.port}`;
 async function start(scenario) {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'apf-harness-'));
     const dir = path.join(work, 'mock'), marketDir = path.join(dir, 'web-data'), db = path.join(work, 'db');
-    writeDataset(generate({ seed: 42 }), dir);
+    writeDataset(generate({ seed: 42, today }), dir);
     scenario.prepare?.({ dir, marketDir });
     fs.mkdirSync(db);
     const options = { env: { ...process.env, PYTHONPATH: path.join(REPO_ROOT, 'server') } };
@@ -96,31 +105,47 @@ async function start(scenario) {
 
 /** What a person would see: headings, messages, and for each chart whether it drew anything or says why not. */
 const describe = page => page.evaluate(() => {
-    const seen = el => !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
+    const seen = el => !!el && el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.offsetWidth > 0 && el.offsetHeight > 0;
+    const app = window.Alpine.$data(document.querySelector('[x-data="dashboard"]'));
+    const entries = ['cash', 'property', 'securities'].flatMap(name => app.rawData?.[name] ?? []);
+    const newest = Math.max(...entries.map(e => e.date.getFullYear() * 12 + e.date.getMonth()));
+    // The amount in a point of a line, bar, doughnut, treemap or sankey chart
+    const amount = (meta, p) => typeof p === 'number' ? p : p?.[meta.vScale?.axis] ?? p?.v ?? p?.flow;
     // The same money, as four parts of the page work it out.
-    const totals = () => {
-        const app = window.Alpine.$data(document.querySelector('[x-data="dashboard"]'));
-        if (!app.netWorthData) return {};
-        return { netWorth: Object.fromEntries(Object.entries({
-            'all time': app.netWorthData.values.at(-1),
-            'last twelve months': app.netWorth12MonthsData.at(-1).value,
-            'asset allocation': app.assetAllocationData.reduce((sum, a) => sum + a.value, 0),
-            accounts: app.accountsData.nonRetirementTotal + app.accountsData.retirementTotal,
-        }).map(([name, value]) => [name, Math.round(value)])) };
-    };
+    const netWorth = app.netWorthData && Object.fromEntries(Object.entries({
+        'all time': app.netWorthData.values.at(-1),
+        'last twelve months': app.netWorth12MonthsData.at(-1).value,
+        'asset allocation': app.assetAllocationData.reduce((sum, a) => sum + a.value, 0) + app.accountsData.otherTotal,
+        accounts: app.accountsData.nonRetirementTotal + app.accountsData.retirementTotal + app.accountsData.otherTotal,
+    }).map(([name, value]) => [name, Math.round(value)]));
     return {
+        newestEntries: new Set(entries.filter(e => e.date.getFullYear() * 12 + e.date.getMonth() === newest).map(e => e.account)).size,
         headings: [...document.querySelectorAll('h1, h2, h3')].filter(seen).map(h => h.innerText.trim()).filter(Boolean),
         messages: [...document.querySelectorAll('[role=alert], [role=status]')].filter(seen).map(m => m.innerText.trim()).filter(Boolean),
-        charts: Object.fromEntries([...document.querySelectorAll('canvas[id]')].filter(c => seen(c.parentElement)).map((canvas) => {
+        charts: Object.fromEntries([...document.querySelectorAll('canvas[id]')].map((canvas) => {
             const chart = window.Chart.getChart(canvas.id);
             const note = document.getElementById(`${canvas.id}-nodata`);
-            const drawn = !!chart?.getSortedVisibleDatasetMetas().some(m => m.data.length);
-            return [canvas.id, seen(note) ? `says "${note.innerText}"` : drawn ? 'drawn' : 'BLANK'];
+            const drawn = !!chart?.getSortedVisibleDatasetMetas().some(m => m._parsed.some(p => Number.isFinite(amount(m, p)) && amount(m, p) !== 0));
+            return [canvas.id, seen(note) ? `says "${note.innerText}"` : !seen(canvas) ? 'hidden' : drawn ? 'drawn' : 'BLANK'];
         })),
-        ...totals(),
+        netWorth,
+        oldBalances: [...document.querySelectorAll('#accounts-section td')].filter(seen).map(td => td.innerText).filter(t => t.includes('last entry')),
         wider: document.documentElement.scrollWidth - innerWidth,
     };
 });
+
+async function pickTheme(page, key) {
+    const [names, current] = await page.evaluate(() => [Object.fromEntries(Object.entries(THEMES).map(([k, t]) => [k, t.name])),
+        window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).theme.name]);
+    if (!names[key]) throw new Error(`no theme "${key}"; there are: ${Object.keys(names).join(', ')}`);
+    if (names[key] === current) return;
+    await page.locator('.top-icons button[aria-label="settings"]').click();
+    await page.getByRole('button', { name: 'Theme', exact: true }).click();
+    await page.getByRole('button', { name: current }).first().click();
+    await page.getByRole('button', { name: names[key] }).last().click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('heading', { name: 'Settings' }).waitFor({ state: 'hidden' });
+}
 
 async function look(browser, name, screen) {
     const scenario = SCENARIOS[name];
@@ -144,22 +169,37 @@ async function look(browser, name, screen) {
             await page.getByRole('button', { name: 'not now' }).click();
             await page.getByText('Loading Financial Data').waitFor({ state: 'hidden' });
             await page.waitForFunction(() => window.Chart.getChart('netWorthChart'));
-            if (args.year) await page.locator('nav[aria-label="select year"]').getByRole('button', { name: args.year, exact: true }).click();
-            if (args.theme) await page.evaluate((t) => { window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).setTheme(t); }, args.theme);
+            // Not by its button: the years in the middle are behind "···"
+            if (args.year) await page.evaluate(y => window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).setYear(Number(y)), args.year);
+            if (args.theme) await pickTheme(page, args.theme);
             await page.waitForTimeout(1500); // the charts' opening animation
         }
         if (args.do) await (await import(path.resolve(args.do))).default({ page, shot, note: text => notes.push(text) });
         report = await describe(page);
         await shot('page', scenario.vault !== false);
+        if (scenario.vault !== false && !args.do) {
+            for (const view of ['underlying', 'sectors']) {
+                await page.locator('.positions-toggle').getByRole('button', { name: view, exact: true }).click();
+                await page.waitForTimeout(800);
+                report.charts[`positions ${view}`] = (await describe(page)).charts.positionsSingleChart;
+                await page.locator('#positions-section').screenshot({ path: path.join(out, `${name}-${screen}-${view}.png`) });
+            }
+        }
     } catch (e) {
         problems.push(e.message.split('\n')[0]);
         await shot('failed').catch(() => {});
     }
     if (report && scenario.vault === false) delete report.charts; // behind the setup screen
-    for (const [id, how] of Object.entries(report?.charts ?? {})) {
-        if (how === 'BLANK') problems.push(`${id} is blank and doesn't say why`);
-        else if (!args.year && !(scenario.empty?.[id] ?? /^drawn$/).test(how)) problems.push(`${id}: ${how}`);
+    // An earlier year, or your own steps, can rightly leave charts out
+    for (const id of report?.charts && !args.year && !args.do ? CHARTS : []) {
+        const how = report.charts[id] ?? 'missing';
+        if (!(scenario.empty?.[id] ?? /^drawn$/).test(how)) problems.push(`${id}: ${how}${scenario.empty?.[id] ? ', but it has nothing to show here' : ''}`);
     }
+    for (const [id, how] of Object.entries(report?.charts ?? {})) {
+        if (how === 'BLANK' && (args.year || args.do)) problems.push(`${id} is blank and doesn't say why`);
+    }
+    const verdict = report && scenario.verify ? scenario.verify(report) : true;
+    if (verdict !== true) problems.push(`this isn't the situation it should be: ${verdict}`);
     const worths = Object.values(report?.netWorth ?? {});
     if (Math.max(...worths) - Math.min(...worths) > 1) problems.push(`net worth differs: ${JSON.stringify(report.netWorth)}`);
     if (report?.wider > 1) problems.push(`the page is ${report.wider}px wider than the screen`);

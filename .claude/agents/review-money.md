@@ -1,6 +1,6 @@
 ---
 name: review-money
-description: Reviews anything that changes an amount, rate, total or date the dashboard shows. Use when web/js data processing, charts, entries, imports or mock data change.
+description: "Reviews anything that changes an amount, rate, total or date the dashboard shows. Use when web/js data processing, charts, entries, imports or mock data change."
 tools: Bash, Read, Grep, Glob
 ---
 

@@ -111,10 +111,11 @@ document.addEventListener('alpine:init', () => {
                 el = document.createElement('div');
                 el.id = id;
                 el.className = 'font-light';
+                el.setAttribute('role', 'status');
                 el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;';
                 canvas.parentElement.appendChild(el);
             }
-            el.textContent = why;
+            el.textContent = empty ? why : '';
             el.style.color = this.theme.classified.textSubtle;
             el.style.display = empty ? 'flex' : 'none';
         },
@@ -234,11 +235,10 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 const minDate = new Date(Math.min(...allDates));
-                const maxDate = new Date(Math.max(...allDates));
 
-                // Calculate months between min and max
-                const monthsDiff = (maxDate.getFullYear() - minDate.getFullYear()) * 12 +
-                                  (maxDate.getMonth() - minDate.getMonth()) + 1;
+                // From the oldest entry to the month being viewed
+                const viewed = getReferenceDate();
+                const monthsDiff = Math.max(1, (viewed.getFullYear() - minDate.getFullYear()) * 12 + viewed.getMonth() - minDate.getMonth() + 1);
 
                 // Get data for all months in the actual range
                 const monthSkeleton = createMonthSkeleton(monthsDiff);
@@ -393,10 +393,11 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 if (this.positionsData) {
-                    this.underlyingPositionsData = computeUnderlyingPositions(
+                    // Without the lists of what funds hold, these views would only repeat the funds
+                    this.underlyingPositionsData = this.positionHoldingsData && computeUnderlyingPositions(
                         this.positionsData, this.positionHoldingsData
                     );
-                    this.sectorPositionsData = computeSectorPositions(
+                    this.sectorPositionsData = this.positionSectorsData && computeSectorPositions(
                         this.positionsData, this.positionSectorsData
                     );
                 }
@@ -455,6 +456,7 @@ document.addEventListener('alpine:init', () => {
 
                             this.budgetData[year] = {
                                 income: budgetIncome?.[year]?.income || null,
+                                missingPrice: !!budgetIncome?.[year]?.missingPrice,
                                 savings: cfg?.savings ? computeBudgetSavings(cfg.savings, isPast) : null,
                                 spending,
                                 taxes: actualTaxes(year) || computeBudgetTaxes(
@@ -750,8 +752,10 @@ document.addEventListener('alpine:init', () => {
                         window.budgetIncomeSankeyChart.destroy();
                         window.budgetIncomeSankeyChart = null;
                     }
-                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income, latestData
-                        ? 'waiting for the share prices your stock income needs. after an import this can take 15 minutes; then reload the page.' : undefined);
+                    this.setNoData('budgetIncomeSankeyChart', !latestData?.income, !latestData ? undefined : latestData.missingPrice
+                        ? 'a share price your stock income needs is missing. after an import this can take 15 minutes; then reload the page. '
+                            + 'if it stays like this, check the tickers in budget.yaml.'
+                        : 'could not work out the income in budget.yaml for this year.');
 
                     // Savings progress chart (empty rows just clears the chart)
                     const savingsRows = Object.entries(latestData?.savings?.by_category || {}).map(([category, item]) => ({
@@ -841,12 +845,14 @@ document.addEventListener('alpine:init', () => {
                 underlying: this.underlyingPositionsData, sectors: this.sectorPositionsData,
             };
             const isEmpty = rows => !rows || rows.length === 0;
-            this.setNoData('positionsSingleChart', isEmpty(byView[args.view]));
+            const why = view => !isEmpty(all) && ['underlying', 'sectors'].includes(view)
+                ? 'what your funds hold has not been downloaded yet. after an import this can take half an hour; then reload the page.' : undefined;
+            this.setNoData('positionsSingleChart', isEmpty(byView[args.view]), why(args.view));
             this.setNoData('allPositionsChart', isEmpty(all));
             this.setNoData('retirementPositionsChart', isEmpty(retirement));
             this.setNoData('nonRetirementPositionsChart', isEmpty(nonRetirement));
-            this.setNoData('positionsUnderlyingPrintChart', isEmpty(byView.underlying));
-            this.setNoData('positionsSectorsPrintChart', isEmpty(byView.sectors));
+            this.setNoData('positionsUnderlyingPrintChart', isEmpty(byView.underlying), why('underlying'));
+            this.setNoData('positionsSectorsPrintChart', isEmpty(byView.sectors), why('sectors'));
         },
 
         switchScheme(schemeName) {
@@ -1109,8 +1115,8 @@ document.addEventListener('alpine:init', () => {
             const today = new Date();
             const rows = (source || []).filter(r => r.account === accountName && r.date <= today);
             if (!rows.length) return 0;
-            rows.sort((a, b) => b.date - a.date);
-            return rows[0].value;
+            // Of two entries on the same day the last one counts, as everywhere else
+            return rows.reduce((last, row) => (row.date >= last.date ? row : last)).value;
         },
 
         plBuildToday() {

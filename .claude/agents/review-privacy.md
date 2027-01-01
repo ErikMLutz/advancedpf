@@ -1,6 +1,6 @@
 ---
 name: review-privacy
-description: Reviews a change for privacy and security. Use on every change, including tests, documents and pull request text.
+description: "Reviews a change for privacy and security. Use on every change, including tests, documents and pull request text."
 tools: Bash, Read, Grep, Glob
 ---
 

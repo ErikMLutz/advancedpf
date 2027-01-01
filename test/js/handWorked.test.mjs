@@ -116,6 +116,14 @@ test('planned savings', () => {
     assert.equal(ctx.computeBudgetSavings(entries, true).totalPlanned, 190);
 });
 
+// 1000 in a fund that is all AAA and BBB, and 200 of AAA itself.
+test('shares held directly are added to the same shares inside funds', () => {
+    const positions = { retirement: [{ label: 'FUND', value: 1000 }], nonRetirement: [{ label: 'AAA', value: 200 }] };
+    const rows = plain(ctx.computeUnderlyingPositions(positions, { FUND: { AAA: 0.3, BBB: 0.7 }, AAA: {} }));
+    near(rows.find(r => r.label === 'AAA').value, 500);
+    near(rows.find(r => r.label === 'BBB').value, 700);
+});
+
 // 1000 in a fund that is 30% AAA, and 200 of AAA itself: 300 + 200 = 500 AAA. The other 700 must not vanish.
 test('money inside funds adds up', () => {
     const positions = { retirement: [{ label: 'FUND', value: 1000 }], nonRetirement: [{ label: 'AAA', value: 200 }] };
@@ -127,4 +135,45 @@ test('money inside funds adds up', () => {
 // The year so far counts only its own entries, as amounts spent.
 test('cash spending this year', () => {
     assert.equal(ctx.computeCashSpendingYTD([row('2025-12-31', 'x', -10), row('2026-01-01', 'x', -20), row('2026-03-01', 'x', -5)], '2026'), 25);
+});
+
+test('file order does not matter; the last of two same-day rows wins', () => {
+    const s = snapshot(['2026-02-10', 'bank', 3], ['2026-01-10', 'bank', 1], ['2026-02-10', 'bank', 4]);
+    assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [1, 4, 4]);
+});
+
+test('a past year ends in its own December', () => {
+    const s = snapshot(['2025-10-10', 'bank', 100], ['2026-01-10', 'bank', 120]);
+    assert.deepEqual(inYear(2025, () => plain(s.valueByMonth(2))), [{ month: '2025-11', value: 100 }, { month: '2025-12', value: 100 }]);
+});
+
+// 1000 + 100: the cut-off is 5.5, so B (5) is in other: 595 + 5
+test('the cut-off for naming a company counts the whole portfolio', () => {
+    const p = { retirement: [{ label: 'F', value: 1000 }], nonRetirement: [{ label: 'C', value: 100 }] };
+    const rows = plain(ctx.computeUnderlyingPositions(p, { F: { A: 0.4, B: 0.005 } }));
+    assert.deepEqual(rows.map(r => r.label), ['A', 'C', 'other']);
+    near(rows[2].value, 600);
+});
+
+test('a list of holdings that adds up to more than the fund takes nothing away', () => {
+    const rows = plain(ctx.computeUnderlyingPositions({ retirement: [{ label: 'F', value: 100 }], nonRetirement: [] }, { F: { A: 0.6, B: 0.5 } }));
+    near(rows.reduce((sum, r) => sum + r.value, 0), 110);
+});
+
+test('what the sectors of a fund do not cover is other', () => {
+    const rows = plain(ctx.computeSectorPositions({ retirement: [{ label: 'F', value: 1000 }], nonRetirement: [] }, { F: { tech: 0.4 } }));
+    assert.deepEqual(rows, [{ label: 'other', value: 600 }, { label: 'tech', value: 400 }]);
+});
+
+// Bank 100, a forgotten account 70, and -300 still owed on a house that was sold: the page shows all three, as net worth does.
+test('every balance in net worth is somewhere in the accounts table', () => {
+    const table = plain(ctx.computeAccountsTable([snapshot(['2026-03-01', 'bank', 100], ['2023-05-01', 'forgotten', 70],
+        ['2026-03-01', 'house', 0], ['2026-03-01', 'mortgage', -300])], MANIFEST, []));
+    assert.deepEqual(table.other.map(r => [r.account, r.value, r.oldBalance]), [['forgotten', 70, '2023-05'], ['mortgage', -300, null]]);
+    assert.equal(table.nonRetirementTotal + table.retirementTotal + table.otherTotal, -130);
+});
+
+test('planned payments are not sent to ProjectionLab as history', () => {
+    const raw = { cash: [row('2026-02-01', 'bank', 100)], debt: [row('2040-01-01', 'mortgage', 0)] };
+    assert.equal(plain(ctx.computeProgressHistory(raw, MANIFEST)).length, 1);
 });

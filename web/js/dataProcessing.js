@@ -908,7 +908,18 @@ function computeAccountsTable(sources, manifest, rawPositions) {
         return flat;
     };
 
-    return { nonRetirement: flatten(nonRetirement), retirement: flatten(retirement), nonRetirementTotal, retirementTotal };
+    // Counted in net worth, but in neither group: accounts missing from the list of accounts, and debts without a (remaining) property
+    const shown = new Set([...nonRetirement, ...retirement].flatMap(row => [row.account, ...row.debtRows.map(d => d.account)]));
+    const byName = new Map(manifest.map(m => [m.account, m]));
+    const other = Object.entries(accountValues).filter(([account, value]) => value && !shown.has(account)).map(([account, value]) => ({
+        account, title: byName.get(account)?.title || account, value,
+        category: byName.has(account) ? byName.get(account).type : 'not in manifest.yaml', oldBalance: oldBalance[account] || null,
+    })).sort((a, b) => b.value - a.value);
+
+    return {
+        nonRetirement: flatten(nonRetirement), retirement: flatten(retirement), other,
+        nonRetirementTotal, retirementTotal, otherTotal: other.reduce((sum, r) => sum + r.value, 0),
+    };
 }
 
 /**
@@ -1310,7 +1321,8 @@ function computeProgressHistory(rawData, manifest) {
     const allMonthsSet = new Set();
     sources.forEach(({ rows }) => {
         rows.forEach(row => {
-            allMonthsSet.add(formatMonth(row.date));
+            // Planned entries, such as a mortgage's future payments, are not history
+            if (formatMonth(row.date) <= formatMonth(new Date())) allMonthsSet.add(formatMonth(row.date));
         });
     });
 
@@ -1427,6 +1439,8 @@ function computeSectorPositions(positionsData, positionSectors) {
             Object.entries(sectors).forEach(([sector, pct]) => {
                 sectorMap[sector] = (sectorMap[sector] || 0) + value * pct;
             });
+            const rest = value * Math.max(0, 1 - Object.values(sectors).reduce((sum, pct) => sum + pct, 0));
+            if (rest > value * 0.001) sectorMap['other'] = (sectorMap['other'] || 0) + rest; // less is rounding
         } else {
             sectorMap['other'] = (sectorMap['other'] || 0) + value;
         }
