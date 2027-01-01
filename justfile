@@ -44,6 +44,7 @@ test:
 # Click through the dashboard on mock data, desktop and phone-sized (needs Playwright + Chromium)
 test-browser:
     node test/e2e/dashboard.mjs
+    node test/e2e/passkey.mjs
 
 # Fetch S&P 500 annual returns and write to web/data/sp500_returns.json
 fetch-index-returns:

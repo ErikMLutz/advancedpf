@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install Python test tools
-        run: pip install pytest pyyaml $(grep '^sqlcipher3==' server/requirements.txt)
+        run: pip install pytest pyyaml 'cryptography>=48' $(grep '^sqlcipher3==' server/requirements.txt)
       - name: JavaScript tests (mock data generator, dashboard data processing)
         run: node --test 'test/js/*.test.mjs'
       - name: Python tests (database, web server, market data job, dev server, repo guard)
@@ -41,6 +41,10 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Click through the dashboard on mock data, desktop and phone
         run: node test/e2e/dashboard.mjs
+        env:
+          SCREENSHOT_DIR: screenshots
+      - name: Passkey test page
+        run: node test/e2e/passkey.mjs
         env:
           SCREENSHOT_DIR: screenshots
       - name: Keep screenshots
