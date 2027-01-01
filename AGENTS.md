@@ -21,7 +21,8 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
   - `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/` — the database layer: `schema.sql`, the one-time CSV import (`python -m advancedpf_server import`), and an export back to the same file formats. Its output never prints amounts or account names.
-- `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, and builds `/realdata/*` and `/data/*.json` from the database. `just serve-mock-db` runs it on mock data. A new data file must be added to `files.py` (`CSV_FILES` or `GENERATED_FILES`) or the server won't serve it. Logs must never contain amounts, account names or tickers.
+- `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, and builds `/realdata/*` and `/data/*.json` from the database. `just serve-mock-db` runs it on mock data. A new data file must be added to `CSV_FILES` in `files.py`, or to `DOCUMENTS` in `market.py`, or the server won't serve it. Logs must never contain amounts, account names or tickers.
+- `server/advancedpf_server/market.py` — the readable market database (`market.db`): ticker symbols, daily prices as traded, fund details. Nothing private may go in it, not even a date or share count; `test_market.py` checks. Updates fetch only the days since the last one.
 - `web/js/vault.js` (encryption) and `web/js/passkey.js` (WebAuthn `prf`) — not used by the dashboard yet. `web/passkey-test.html` checks them on a real device; `test/e2e/passkey.mjs` runs it with Chromium's stand-in passkey app. Changing `PASSKEY_INPUT`, `VAULT_FORMAT`, or any label or purpose text in them makes existing encrypted data unreadable.
 - `just test-image` — builds the container image and checks it on mock data (needs Docker). CI does this on every pull request and publishes the image after a merge to `main`.
 - The repository is public: commit no real numbers, account names, hostnames, addresses or secrets.
@@ -54,13 +55,12 @@ Data Flow: CSV → dataLoader → dataProcessing → charts → display
 
 **web/js/chart-\*.js**: One file per chart. Each exports a single `create*Chart(canvasId, data, classified, ...)` function. Destroy previous chart instance before creating new one.
 
-**justfile**: Task runner. Tasks: `serve`, `fetch-index-returns`, `generate-fake-data`, `load-real-data`, `save-real-data`, `generate-pdf`.
+**justfile**: Task runner. Tasks: `serve`, `fetch-prices`, `generate-fake-data`, `load-real-data`, `save-real-data`, `generate-pdf`.
 **scripts/**: Data management scripts:
 - `fetch-all.py` — wrapper that calls all fetch scripts in sequence
-- `fetch-index-returns.py` — Fetches S&P 500 annual returns → `web/data/sp500_returns.json`. Run by `just serve`.
+- `fetch-prices.py` — Fetches daily closing prices since the last run into `web/data/market.db`, and writes `prices/TICKER.json` and `sp500_returns.json` from it. Run by `just serve`.
 - `fetch-position-info.py` — Fetches expense ratio + dividend yield per ticker from Yahoo Finance → `web/data/position_info.json`. Run by `just serve` and whenever `positions.csv` tickers change.
 - `fetch-position-holdings.py` — Fetches underlying fund constituents + sector allocations → `web/data/position_holdings.json` and `web/data/position_sectors.json`.
-- `fetch-budget-data.py` — Fetches stock prices for RSU/ESPP income → `web/data/budget.json`.
 - `classify-theme.js` — Theme color classification utility (dev helper).
 - `generate-fake-data.js` — Generates fake CSV data for development.
 - `load-real-data.sh` / `save-real-data.sh` — Sync real data with 1Password.
@@ -87,11 +87,11 @@ Data Flow: CSV → dataLoader → dataProcessing → charts → display
 - **cash_spending.csv**: Cash spending transactions used for budget baseline tracking (YTD actuals vs. target).
 
 Generated data files (in `web/data/`, not committed):
-- `sp500_returns.json` — Annual S&P 500 returns (from `fetch-index-returns.py`)
+- `sp500_returns.json` — Annual S&P 500 returns (from `fetch-prices.py`)
 - `position_info.json` — Expense ratio + dividend yield per ticker (from `fetch-position-info.py`)
 - `position_holdings.json` — Underlying fund constituents per position (from `fetch-position-holdings.py`)
 - `position_sectors.json` — Sector allocations per position (from `fetch-position-holdings.py`)
-- `budget.json` — Python-computed stock-price-dependent income values (from `fetch-budget-data.py`)
+- `prices/TICKER.json` — Daily closing prices, as traded that day (from `fetch-prices.py`)
 
 ### Processing Classes
 
@@ -120,6 +120,7 @@ Both provide:
 - **computeProgressHistory(rawData, manifest)**: Monthly aggregate snapshots for the ProjectionLab API integration.
 - **distinctChartColors(classified, count)** (themes.js): A different color per series when a chart may have more than five.
 - **categorizeAccount(account)**: Maps an account object `{type, retirement, primary_residence, investment_property}` → category string (e.g. `'retirement securities'`)
+- **computeBudgetIncome(budgetConfig, prices, today)** (stockIncome.js): Salary, bonus, RSU, ESPP and 401(k) match per budget year
 - **computeBudgetSavings(entries)**: Categorizes budget savings by account path → tax-treatment label
 - **computeBudgetSpending(data)**: Normalizes baseline dict + discretionary array into `{ total, sections }`
 - **computeBudgetTaxes(data, grossIncome)**: `expected_rate × grossIncome`
@@ -146,10 +147,10 @@ Both provide:
 - **rate** (`savingsChart`): Stacked bar by category; withdrawals shown as separate negative bar (`chartWarn` color). Savings rate % label above each bar.
 
 ### Budget
-- **income sankey** (`budgetIncomeSankeyChart`): Sankey diagram loaded from `data/budget.yaml` (JS) + `web/data/budget.json` (Python-computed stock-price-dependent income). Flows: income sources → gross income → savings → tax-treatment buckets; → taxes; → spending → baseline/discretionary → line items; → unaccounted. Overrun warning drawn via plugin when savings + spending + taxes > income.
+- **income sankey** (`budgetIncomeSankeyChart`): Sankey diagram loaded from `data/budget.yaml` (JS) + share prices for its stock income. Flows: income sources → gross income → savings → tax-treatment buckets; → taxes; → spending → baseline/discretionary → line items; → unaccounted. Overrun warning drawn via plugin when savings + spending + taxes > income.
 - **progress** (`budgetProgressChart`): Horizontal stacked bar chart showing budget vs. actual spending per category for the current year.
 - **baseline** (`budgetBaselineChart`): Line chart tracking cumulative YTD cash spending vs. target baseline over the course of the year.
-- Budget data lives in `data/budget.yaml` (not committed). Python script `scripts/fetch-budget-data.py` only handles stock price fetches (RSU, ESPP); all other computation (savings, spending, taxes) is done in JS.
+- Budget data lives in `data/budget.yaml` (not committed). Income (`web/js/stockIncome.js`), savings, spending and taxes are all worked out in JS; the server only supplies share prices.
 - `computeBudgetSavings(entries)`: categorizes savings by account path segments (hsa/401k/roth/ira → tax-treatment label).
 - `computeBudgetSpending(data)`: handles flat dict (baseline) and `[{name, budget, value}]` array (discretionary); stores both `budget` and `spent` per item.
 - `computeBudgetTaxes(data, grossIncome)`: `expected_rate × grossIncome`.

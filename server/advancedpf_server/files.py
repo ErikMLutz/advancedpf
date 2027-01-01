@@ -15,10 +15,6 @@ CSV_FILES = {
     'savings.csv':       ('savings', None, ['year', 'account', 'amount'], ['amount']),
 }
 
-# Market data JSON written by the scripts/fetch-*.py scripts, served at /data/.
-GENERATED_FILES = ['sp500_returns.json', 'position_info.json', 'position_holdings.json',
-                   'position_sectors.json', 'budget.json']
-
 # Files the dashboard can run without.
 OPTIONAL_FILES = {'positions.csv', 'cash_spending.csv', 'budget.yaml'}
 

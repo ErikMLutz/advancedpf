@@ -7,6 +7,8 @@
   serve   --db FILE               [--key-file FILE]     run the web server
           (--require-group GROUP | --no-sign-in) [--host HOST] [--port PORT] [--refresh-hours N]
 
+Market data goes in its own readable database, market.db next to --db (or --market-db FILE).
+
 Output is counts and problems only, never amounts or account names.
 The encryption key is read from a file (for example one systemd decrypts at start-up),
 never from the command line, where other users could see it.
@@ -15,7 +17,7 @@ import argparse
 import signal
 import sys
 
-from . import db, exporter, importer, refresh, web
+from . import db, exporter, importer, market, refresh, web
 
 TABLES = ('accounts', 'balances', 'transactions', 'positions', 'income', 'savings', 'documents', 'audit_log')
 
@@ -32,10 +34,10 @@ def _key(path):
 
 def _serve(args):
     key = _key(args.key_file)
-    store = web.Store(args.db, key=key)
+    store = web.Store(args.db, key=key, market_path=args.market_db)
     server = web.make_server(args.host, args.port, store, args.web_dir, args.require_group)
     if args.refresh_hours:
-        refresh.start_daily(args.db, key, args.refresh_hours)
+        refresh.start_daily(args.db, key, args.refresh_hours, args.market_db)
 
     def stop(*_):
         raise KeyboardInterrupt
@@ -63,7 +65,7 @@ def main(argv=None):
     p_exp = sub.add_parser('export')
     p_exp.add_argument('--to', dest='dst', required=True)
     p_stats = sub.add_parser('stats')
-    p_imp.add_argument('--generated', help='folder of market data JSON to store as well')
+    p_imp.add_argument('--generated', help='folder of market data JSON to put in the market database')
     p_refresh = sub.add_parser('refresh')
     p_serve = sub.add_parser('serve')
     p_serve.add_argument('--host', default='127.0.0.1')
@@ -77,7 +79,11 @@ def main(argv=None):
     for p in (p_imp, p_exp, p_stats, p_refresh, p_serve):
         p.add_argument('--db', required=True)
         p.add_argument('--key-file')
+    for p in (p_imp, p_refresh, p_serve):
+        p.add_argument('--market-db', help='the market data database; default: market.db next to --db')
     args = parser.parse_args(argv)
+    if 'market_db' in args:
+        args.market_db = args.market_db or web.market_path_for(args.db)
     try:
         return _run(args)
     except RuntimeError as exc:  # raised by this package, with messages that are safe to print
@@ -91,7 +97,11 @@ def _run(args):
     conn = db.connect(args.db, key=_key(args.key_file))
     if args.command == 'import':
         try:
-            result = importer.import_folder(conn, args.src, replace=args.replace, generated=args.generated)
+            result = importer.import_folder(conn, args.src, replace=args.replace)
+            if args.generated:
+                market_conn = market.connect(args.market_db)
+                result['counts']['market data'] = importer.import_market_data(market_conn, args.generated)
+                market_conn.close()
         except importer.ImportError_ as exc:
             print(f'error: {exc}', file=sys.stderr)
             for problem in exc.problems:
@@ -106,9 +116,9 @@ def _run(args):
         for name in exporter.export_folder(conn, args.dst):
             print(f'  wrote {name}')
     elif args.command == 'refresh':
-        updated, failed = refresh.refresh(conn)
-        for name in updated:
-            print(f'  updated {name}')
+        worked, failed = refresh.refresh(conn, args.market_db)
+        for name in worked:
+            print(f'  ran {name}')
         for name in failed:
             print(f'  failed {name}', file=sys.stderr)
         return 1 if failed else 0

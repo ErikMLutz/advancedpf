@@ -8,8 +8,7 @@ COPY server/requirements.txt server/
 RUN pip install --no-cache-dir --root-user-action=ignore -r server/requirements.txt
 
 COPY server/advancedpf_server server/advancedpf_server
-COPY scripts/fetch-index-returns.py scripts/fetch-position-info.py \
-     scripts/fetch-position-holdings.py scripts/fetch-budget-data.py scripts/
+COPY scripts/fetch-prices.py scripts/fetch-position-info.py scripts/fetch-position-holdings.py scripts/
 COPY web web
 
 RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin app \

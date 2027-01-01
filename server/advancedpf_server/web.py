@@ -6,33 +6,41 @@ can be reached by guessing a path.
 
   /              the dashboard (web/)
   /realdata/*    the CSV and YAML files the dashboard reads, made from the database
-  /data/*.json   market data, stored in the database by the refresh job
+  /data/*.json   market data, and prices/TICKER.json, from the market database
   /healthz       200 when the database can be read; needs no sign-in, returns no data
 """
 import http.server
+import json
 import mimetypes
 import os
 import sys
 import threading
 import urllib.parse
 
-from . import db, exporter
-from .files import CSV_FILES, GENERATED_FILES
+from . import db, exporter, market
+from .files import CSV_FILES
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WEB_DIR = os.path.join(ROOT, 'web')
 
 
+def market_path_for(path):
+    """The market database sits next to the private one unless told otherwise."""
+    return os.path.join(os.path.dirname(os.path.abspath(path)), 'market.db')
+
+
 class Store:
-    """One read-only database connection shared by the request threads.
+    """One read-only connection to each database, shared by the request threads.
 
     Shared because opening an encrypted database is slow on purpose (key derivation).
     """
 
-    def __init__(self, path, key=None):
+    def __init__(self, path, key=None, market_path=None):
         self._lock = threading.Lock()
         self._conn = db.connect(path, key=key, check_same_thread=False)
-        self._conn.execute('PRAGMA query_only = ON')
+        self._market = market.connect(market_path or market_path_for(path), check_same_thread=False)
+        for conn in (self._conn, self._market):
+            conn.execute('PRAGMA query_only = ON')
 
     def _read(self, fn, *args):
         with self._lock:
@@ -55,13 +63,17 @@ class Store:
         return None
 
     def generated(self, name):
-        if name not in GENERATED_FILES:
-            return None
-        return self._read(db.get_document, f'generated:{name}')
+        folder, _, file = name.rpartition('/')
+        with self._lock:
+            if folder == 'prices' and file.endswith('.json'):
+                prices = market.get_prices(self._market, file.removesuffix('.json'))
+                return json.dumps(prices) if prices else None
+            return market.get_document(self._market, name)
 
     def close(self):
         with self._lock:
             self._conn.close()
+            self._market.close()
 
 
 def _static_file(web_dir, path):
@@ -147,8 +159,11 @@ def make_handler(store, web_dir, require_group):
                 self.wfile.write(body)
 
         def log_request(self, code='-', size='-'):
-            if self.path != '/healthz':
-                super().log_request(code, size)
+            if self.path == '/healthz':
+                return
+            # The log names no tickers
+            path = '/data/prices/...' if 'prices' in self.path else self.path
+            self.log_message('"%s %s" %s', self.command, path, int(code))
 
     return Handler
 
