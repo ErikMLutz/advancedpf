@@ -5,14 +5,15 @@ and column names, never amounts or account names, so its output is safe to share
 """
 import csv
 import datetime as dt
+import glob
 import json
 import os
 import re
 
 import yaml
 
-from . import db
-from .files import ACCOUNT_TYPES, CSV_FILES, GENERATED_FILES, MANIFEST_FIELDS, OPTIONAL_FILES, REQUIRED_FILES
+from . import db, market
+from .files import ACCOUNT_TYPES, CSV_FILES, MANIFEST_FIELDS, OPTIONAL_FILES, REQUIRED_FILES
 
 DATE_RE = re.compile(r'^\d{4}-\d{2}(-\d{2})?$')
 
@@ -121,30 +122,27 @@ def read_folder(folder):
     return parsed, problems, warnings
 
 
-def read_generated(folder):
-    """Market data JSON files in `folder`. Returns (name -> text, problems)."""
-    found, problems = {}, []
-    for name in GENERATED_FILES:
-        path = os.path.join(folder, name)
-        if os.path.exists(path):
+def import_market_data(conn, folder):
+    """Store the market data JSON in `folder` (web/data) in the market database. Returns the number of files."""
+    paths = [os.path.join(folder, name) for name in market.DOCUMENTS]
+    paths = [p for p in paths if os.path.exists(p)] + sorted(glob.glob(os.path.join(folder, 'prices', '*.json')))
+    for path in paths:
+        name = os.path.basename(path)
+        try:
             with open(path) as f:
-                text = f.read()
-            try:
-                json.loads(text)
-                found[name] = text
-            except ValueError:
-                problems.append(f'{name}: not valid JSON')
-    return found, problems
+                content = json.load(f)
+            if name in market.DOCUMENTS:
+                market.set_document(conn, name, content)
+            else:
+                market.set_prices(conn, name.removesuffix('.json'), content)
+        except ValueError:
+            raise ImportError_(['a market data file is not what it should be']) from None
+    return len(paths)
 
 
-def import_folder(conn, folder, replace=False, generated=None):
-    """Import `folder` into `conn` in one transaction. Returns a dict of counts and warnings.
-
-    generated: an optional folder of market data JSON (web/data) to store as well.
-    """
+def import_folder(conn, folder, replace=False):
+    """Import `folder` into `conn` in one transaction. Returns a dict of counts and warnings."""
     parsed, problems, warnings = read_folder(folder)
-    market, market_problems = read_generated(generated) if generated else ({}, [])
-    problems += market_problems
     if problems:
         raise ImportError_(problems)
     if not db.is_empty(conn) and not replace:
@@ -174,8 +172,6 @@ def import_folder(conn, folder, replace=False, generated=None):
         if parsed['budget'] is not None:
             conn.execute('INSERT INTO documents (name, content) VALUES (?, ?)', ('budget', json.dumps(parsed['budget'])))
 
-        for name, text in market.items():
-            db.set_document(conn, f'generated:{name}', text)
         if os.path.exists(os.path.join(folder, 'MOCK_DATA')):
             db.set_document(conn, 'mock', 'true')
 

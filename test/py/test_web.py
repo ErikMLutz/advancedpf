@@ -8,8 +8,8 @@ import urllib.request
 import pytest
 
 from advancedpf_server import __main__ as cli
-from advancedpf_server import db, exporter, importer, refresh, web
-from advancedpf_server.files import CSV_FILES, GENERATED_FILES
+from advancedpf_server import db, exporter, importer, market, refresh, web
+from advancedpf_server.files import CSV_FILES
 
 SIGNED_IN = {'Remote-User': 'test', 'Remote-Groups': 'family, private'}
 
@@ -18,7 +18,10 @@ SIGNED_IN = {'Remote-User': 'test', 'Remote-Groups': 'family, private'}
 def db_path(mock_dir, tmp_path_factory):
     path = str(tmp_path_factory.mktemp('db') / 'apf.db')
     conn = db.connect(path)
-    importer.import_folder(conn, str(mock_dir), generated=str(mock_dir / 'web-data'))
+    importer.import_folder(conn, str(mock_dir))
+    conn.close()
+    conn = market.connect(web.market_path_for(path))
+    importer.import_market_data(conn, str(mock_dir / 'web-data'))
     conn.close()
     return path
 
@@ -60,8 +63,15 @@ def test_serves_every_file_the_dashboard_reads(get, db_path, mock_dir):
         assert headers['X-AdvancedPF-Data'] == 'mock'
     for name in ('manifest.yaml', 'budget.yaml'):
         assert get(f'/realdata/{name}')[0] == 200
-    for name in GENERATED_FILES:
+    for name in [*market.DOCUMENTS, 'prices/MOCKCO.json']:
         assert json.loads(get(f'/data/{name}')[2]) == json.loads((mock_dir / 'web-data' / name).read_text())
+
+
+def test_the_log_names_no_tickers(get, capfd):
+    for path in ('/data/prices/MOCKCO.json', '/data//prices/MOCKCO.json', '/js/config.js'):
+        get(path)
+    err = capfd.readouterr().err
+    assert 'MOCKCO' not in err and '"GET /data/prices/..." 200' in err and '"GET /js/config.js" 200' in err
 
 
 def test_serves_the_dashboard(get):
@@ -73,9 +83,9 @@ def test_serves_the_dashboard(get):
 
 
 @pytest.mark.parametrize('path', [
-    '/realdata/', '/realdata/apf.db', '/realdata/headers:cash.csv', '/realdata/../cash.csv', '/data/mock', '/data/',
+    '/realdata/', '/realdata/apf.db', '/realdata/headers:cash.csv', '/realdata/../cash.csv', '/data/mock', '/data/', '/data/market.db', '/data/prices/', '/data/prices/NOPE.json', '/data/prices/MOCKCO',
     '/js', '/js/', '/../scripts/serve.py', '/%2e%2e/scripts/serve.py', '//etc/passwd', '/js/../../README.md', '/%00',
-    '/web/data/budget.json', '/js/../data/budget.json',
+    '/web/data/position_info.json', '/js/../data/position_info.json',
 ])
 def test_nothing_else_is_served(get, path):
     assert get(path)[0] == 404
@@ -98,7 +108,7 @@ def test_sign_in_headers_are_checked(db_path):
     try:
         for headers in ({}, {'Remote-User': 'test'}, {'Remote-Groups': 'private'},
                         {'Remote-User': 'test', 'Remote-Groups': 'privateer'}, {**SIGNED_IN, 'Remote-User': ''}):
-            for path in ('/', '/realdata/cash.csv', '/data/budget.json'):
+            for path in ('/', '/realdata/cash.csv', '/data/position_info.json'):
                 assert get(path, headers)[0] == 403, (path, headers)
         assert get('/realdata/cash.csv', SIGNED_IN)[0] == 200
         assert get('/healthz')[2] == b'ok\n'
@@ -110,7 +120,7 @@ def test_empty_database_serves_no_data(tmp_path):
     get = start(str(tmp_path / 'new.db'))
     try:
         assert get('/healthz')[0] == 200
-        for path in ('/realdata/cash.csv', '/realdata/manifest.yaml', '/realdata/budget.yaml', '/data/budget.json'):
+        for path in ('/realdata/cash.csv', '/realdata/manifest.yaml', '/realdata/budget.yaml', '/data/position_info.json'):
             assert get(path)[0] == 404
     finally:
         get.stop()
@@ -169,39 +179,44 @@ def fake_scripts(folder, **bodies):
 
 
 def test_refresh_stores_results_and_survives_failures(real_like, tmp_path, capfd):
+    path = str(tmp_path / 'market.db')
+
+    def stored(name):
+        return json.loads(market.get_document(market.connect(path), name) or 'null')
+
     scripts = fake_scripts(
         tmp_path / 's',
-        fetch_index_returns="(out / 'sp500_returns.json').write_text('{\"2025\": 1.5}')",
-        fetch_position_info="print((data / 'positions.csv').read_text()); raise SystemExit(1)",
-        fetch_budget_data="assert (data / 'budget.yaml').exists(); (out / 'budget.json').write_text('{\"2025\": {\"income\": {}}}')")
-    updated, failed = refresh.refresh(real_like, scripts)
-    assert updated == ['budget.json', 'sp500_returns.json'] and failed == ['fetch-position-info.py']
-    assert json.loads(db.get_document(real_like, 'generated:sp500_returns.json')) == {'2025': 1.5}
+        fetch_prices="assert os.path.exists(os.environ['ADVANCEDPF_MARKET_DB'])",
+        fetch_position_info="assert 'VTI' in (data / 'positions.csv').read_text(); (out / 'position_info.json').write_text('{\"VTI\": {\"name\": \"x\"}}')",
+        fetch_position_holdings="print((data / 'positions.csv').read_text()); raise SystemExit(1)")
+    worked, failed = refresh.refresh(real_like, path, scripts)
+    assert worked == ['fetch-prices.py', 'fetch-position-info.py'] and failed == ['fetch-position-holdings.py']
+    assert stored('position_info.json') == {'VTI': {'name': 'x'}}
     assert capfd.readouterr() == ('', '')  # tickers never reach the log
 
-    scripts = fake_scripts(tmp_path / 's', fetch_index_returns="(out / 'sp500_returns.json').write_text('{}')")
-    refresh.refresh(real_like, scripts)
-    assert json.loads(db.get_document(real_like, 'generated:sp500_returns.json')) == {'2025': 1.5}
+    scripts = fake_scripts(tmp_path / 's', fetch_position_info="(out / 'position_info.json').write_text('{}')")
+    refresh.refresh(real_like, path, scripts)
+    assert stored('position_info.json') == {'VTI': {'name': 'x'}}
 
 
 def test_refresh_needs_real_data(tmp_path, db_path):
     empty = db.connect(str(tmp_path / 'e.db'))
     mock = db.connect(db_path)
     for conn in (empty, mock):
-        assert not refresh.due(conn, None, 0, 60)
+        assert not refresh.due(conn, str(tmp_path / 'm.db'), None, 0, 60)
         with pytest.raises(RuntimeError):
-            refresh.refresh(conn)
+            refresh.refresh(conn, str(tmp_path / 'm.db'))
     assert db.is_empty(empty)
 
 
-def test_when_a_refresh_is_due(real_like):
-    day = 86400
-    assert refresh.due(real_like, None, 0, day)
-    assert not refresh.due(real_like, 0, 60, day)
-    assert refresh.due(real_like, 0, 3600, day)  # nothing stored yet: try again after an hour
-    db.set_document(real_like, 'generated:sp500_returns.json', '{}')
-    assert not refresh.due(real_like, 0, 3600, day)
-    assert refresh.due(real_like, 0, day, day)
+def test_when_a_refresh_is_due(real_like, tmp_path):
+    day, path = 86400, str(tmp_path / 'm.db')
+    assert refresh.due(real_like, path, None, 0, day)
+    assert not refresh.due(real_like, path, 0, 60, day)
+    assert refresh.due(real_like, path, 0, 3600, day)  # nothing stored yet: try again after an hour
+    market.set_document(market.connect(path), 'sp500_returns.json', {})
+    assert not refresh.due(real_like, path, 0, 3600, day)
+    assert refresh.due(real_like, path, 0, day, day)
 
 
 def test_real_fetch_scripts_read_and_write_the_folders_given(tmp_path):
@@ -209,7 +224,7 @@ def test_real_fetch_scripts_read_and_write_the_folders_given(tmp_path):
     import os
     import subprocess
     env = {**os.environ, 'ADVANCEDPF_DATA_DIR': str(tmp_path), 'ADVANCEDPF_GENERATED_DIR': str(tmp_path / 'out')}
-    for name in ('fetch-position-info.py', 'fetch-budget-data.py'):
+    for name in ('fetch-position-info.py',):
         out = subprocess.run([sys.executable, os.path.join(refresh.SCRIPTS_DIR, name)], env=env,
                              capture_output=True, text=True)
         assert out.returncode == 0 and 'skipping' in out.stdout, name

@@ -40,7 +40,7 @@ const CONFIG = {
         savings: '/realdata/savings.csv',
         positions: '/realdata/positions.csv',
         budgetConfig: '/realdata/budget.yaml',
-        budgetData: '/data/budget.json',
+        prices: '/data/prices/',  // one JSON file per ticker
         cashSpending: '/realdata/cash_spending.csv'
     },
 

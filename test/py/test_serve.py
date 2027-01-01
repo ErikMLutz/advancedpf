@@ -29,8 +29,8 @@ def test_serves_mock_data_and_generated_json(server, mock_dir):
     assert status == 200
     assert headers.get('X-AdvancedPF-Data') == 'mock'
     assert body == (mock_dir / 'cash.csv').read_bytes()
-    _, _, body = get(server + '/data/budget.json')
-    assert body == (mock_dir / 'web-data' / 'budget.json').read_bytes()
+    _, _, body = get(server + '/data/prices/MOCKCO.json')
+    assert body == (mock_dir / 'web-data' / 'prices' / 'MOCKCO.json').read_bytes()
     status, _, body = get(server + '/index.html')
     assert status == 200 and b'dashboard' in body
 

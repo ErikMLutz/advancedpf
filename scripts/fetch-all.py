@@ -7,10 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 SCRIPTS = [
-    'scripts/fetch-index-returns.py',
+    'scripts/fetch-prices.py',
     'scripts/fetch-position-info.py',
     'scripts/fetch-position-holdings.py',
-    'scripts/fetch-budget-data.py',
 ]
 
 BASE = Path(__file__).parent.parent

@@ -51,9 +51,9 @@ libraries:
     npm ci --ignore-scripts --no-audit --no-fund
     node scripts/update-libraries.mjs
 
-# Fetch S&P 500 annual returns and write to web/data/sp500_returns.json
-fetch-index-returns:
-    python3 scripts/fetch-index-returns.py
+# Fetch share prices and S&P 500 returns since the last run into web/data/
+fetch-prices:
+    python3 scripts/fetch-prices.py
 
 # Generate realistic fake data (prompts for confirmation if data/ exists)
 generate-fake-data:

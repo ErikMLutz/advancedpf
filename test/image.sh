@@ -43,7 +43,7 @@ in=(-H 'Remote-User: test' -H 'Remote-Groups: private')
 [ "$(status "$url/realdata/cash.csv")" = 403 ] || fail 'data was served without a sign-in'
 [ "$(status "${in[@]}" "$url/")" = 200 ] || fail 'the dashboard page'
 [ "$(status "${in[@]}" "$url/realdata/cash.csv")" = 200 ] || fail 'cash.csv'
-[ "$(status "${in[@]}" "$url/data/budget.json")" = 200 ] || fail 'budget.json'
+[ "$(status "${in[@]}" "$url/data/prices/MOCKCO.json")" = 200 ] || fail 'share prices'
 [ "$(status "${in[@]}" "$url/data/")" = 404 ] || fail 'folder listing'
 
 echo "image test passed"

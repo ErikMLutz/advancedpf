@@ -38,7 +38,7 @@ test('every data file the dashboard reads is generated, with the expected column
     }
     assert.ok(d.text['manifest.yaml'].startsWith('#') && d.text['manifest.yaml'].includes('\naccounts:\n'));
     assert.ok(d.text['budget.yaml'].includes('\nbudgets:\n'));
-    for (const name of ['budget.json', 'sp500_returns.json', 'position_info.json', 'position_holdings.json', 'position_sectors.json']) {
+    for (const name of ['prices/MOCKCO.json', 'sp500_returns.json', 'position_info.json', 'position_holdings.json', 'position_sectors.json']) {
         assert.ok(d.webData[name], `${name} missing`);
     }
 });
@@ -93,15 +93,12 @@ test('credit.csv holds card bill payments: about one per card per month', () => 
     assert.ok(!early.csv['credit.csv'].some(r => r.date > '2026-12-10'), 'no bill before its date');
 });
 
-test('budget covers last, current and next year, and budget.json matches', () => {
+test('budget covers last, current and next year, and there are prices up to today for its stock', () => {
     const d = generate({ today: TODAY });
-    assert.deepEqual(Object.keys(d.webData['budget.json']), ['2025', '2026', '2027']);
-    for (const y of ['2025', '2026', '2027']) {
-        assert.match(d.text['budget.yaml'], new RegExp(`\\n  ${y}:\\n`));
-        const inc = d.webData['budget.json'][y].income;
-        const sum = inc.salary + inc.bonus + inc.RSU + inc.LTC + inc.ESPP + inc['401k_match'];
-        assert.ok(Math.abs(sum - inc.total) < 0.05, `income parts add up for ${y}`);
-    }
+    assert.deepEqual(d.text['budget.yaml'].match(/^  \d{4}:$/gm), ['  2025:', '  2026:', '  2027:']);
+    const prices = d.webData['prices/MOCKCO.json'];
+    assert.equal(Object.keys(prices).at(-1), TODAY);
+    assert.ok(Object.values(prices).every(p => p >= 20));
 });
 
 test('refuses to write into the real data folder', () => {
@@ -116,6 +113,6 @@ test('writes a marked, complete folder', () => {
     writeDataset(generate({ today: TODAY }), dir);
     assert.ok(fs.existsSync(path.join(dir, 'MOCK_DATA')));
     for (const name of Object.keys(EXPECTED_HEADERS)) assert.ok(fs.existsSync(path.join(dir, name)));
-    assert.ok(fs.existsSync(path.join(dir, 'web-data', 'budget.json')));
+    assert.ok(fs.existsSync(path.join(dir, 'web-data', 'prices', 'MOCKCO.json')));
     fs.rmSync(dir, { recursive: true });
 });
