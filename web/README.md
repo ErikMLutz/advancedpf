@@ -7,7 +7,7 @@ Clean, minimal personal finance dashboard built with Alpine.js and Tailwind CSS.
 - **Alpine.js** - Reactive UI
 - **Tailwind CSS** - Styling
 - **Pines** - Component library (modal, switch, etc.)
-- **No build step** - All CDN-based
+- **No build step** - Libraries are copies in `vendor/`, updated with `just libraries`
 
 ## Pines Components in Use
 

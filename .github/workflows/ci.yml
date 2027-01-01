@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: The libraries in web/vendor/ are the ones in package.json
+        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/update-libraries.mjs --check
       - name: Install Python test tools
         run: pip install pytest pyyaml 'cryptography>=48' $(grep '^sqlcipher3==' server/requirements.txt)
       - name: JavaScript tests (mock data generator, dashboard data processing)

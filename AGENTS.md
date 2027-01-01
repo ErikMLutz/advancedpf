@@ -17,7 +17,8 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
 - `just serve-mock` — generate mock data into `mock-data/` and serve the dashboard on it (http://127.0.0.1:8000/). The server adds an `X-AdvancedPF-Data: mock` header.
 - `just test` — JavaScript tests (`node --test`) and Python tests (`pytest`), all on mock data.
 - `just test-browser` — clicks through the dashboard on mock data in Chromium (years, positions views, settings, themes), on a desktop and a phone-sized screen, and saves a screenshot of every step to `screenshots/` (needs Playwright). Look at the screenshots after a visual change: the test catches blank charts and things off the side of the screen, not ugly ones. When you add a control or chart, add it to `test/e2e/dashboard.mjs`. CI runs it against the dev server and the container, and keeps the screenshots as artifacts.
-  - In a cloud session where the CDNs are blocked, run `LIBRARIES=npm node test/e2e/dashboard.mjs`. `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
+  - It also fails if an account name or amount leaves the page: in a request, the console or browser storage. Never log real values, not even while debugging.
+  - `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/` — the database layer: `schema.sql`, the one-time CSV import (`python -m advancedpf_server import`), and an export back to the same file formats. Its output never prints amounts or account names.
 - `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, and builds `/realdata/*` and `/data/*.json` from the database. `just serve-mock-db` runs it on mock data. A new data file must be added to `files.py` (`CSV_FILES` or `GENERATED_FILES`) or the server won't serve it. Logs must never contain amounts, account names or tickers.
@@ -177,7 +178,7 @@ Both provide:
 ### Add a New Chart
 
 1. Create `web/js/chart-myChart.js` with a `createMyChart(canvasId, data, classified)` function
-2. Add `<script src="js/chart-myChart.js"></script>` in `index.html` head
+2. Add `<script src="js/chart-myChart.js"></script>` in `index.html` head (inline scripts are blocked)
 3. Add canvas + section HTML in `index.html` — **at the bottom of the relevant section**
 4. Add state variable in `dashboard()` (e.g. `myChartData: null`)
 5. Compute data in `loadData()`, store in state
@@ -230,7 +231,8 @@ Semantic mapping keys:
 ## Design Principles
 
 **Simplicity**: Clean code > exact Python replication
-**No Build**: All CDN, no webpack/babel/etc
+**No Build**: Plain scripts, no webpack/babel/etc
+**Nothing from other sites**: the page's content policy blocks them. Libraries are copies in `web/vendor/`
 **One file per chart**: Each `chart-*.js` is self-contained
 **Lowercase UI text**: Chart labels, legends, tooltips — lowercase always (except section headers)
 **Theme-aware**: All colors via `classified.*`, never hardcoded
@@ -244,14 +246,15 @@ Semantic mapping keys:
 **Credit cards**: Excluded from net worth (tracked separately to avoid double-counting)
 **Savings withdrawals**: Negative rows in savings.csv are split out *before* aggregation — they don't reduce the savings total, only appear as a negative bar
 
-## Dependencies (CDN)
+## Dependencies
 
-- Alpine.js 3.x: Reactivity
-- Chart.js 4.x: Charts
-- chartjs-plugin-datalabels: Labels on pie chart slices
+Versions are in `package.json`, and the copies the page loads are in `web/vendor/`. After changing a version, **or using a Tailwind class the page didn't use before**, run `just libraries` and commit the result (CI checks it).
+
+- Alpine.js 3.x and its focus plugin: Reactivity
+- Chart.js 4.x, with the datalabels, treemap and sankey plugins: Charts
 - Papa Parse 5.x: CSV parsing
-- html2canvas: Screenshot for PDF
-- jsPDF: PDF generation
+- js-yaml 4.x: YAML parsing
+- Tailwind CSS 3.x: Styles, built into `web/vendor/tailwind.css`
 
 ## Quick Start for New Agent
 

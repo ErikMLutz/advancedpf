@@ -46,6 +46,11 @@ test-browser:
     node test/e2e/dashboard.mjs
     node test/e2e/passkey.mjs
 
+# Update the libraries and styles in web/vendor/ (after a version change, or a newly used Tailwind class)
+libraries:
+    npm ci --ignore-scripts --no-audit --no-fund
+    node scripts/update-libraries.mjs
+
 # Fetch S&P 500 annual returns and write to web/data/sp500_returns.json
 fetch-index-returns:
     python3 scripts/fetch-index-returns.py

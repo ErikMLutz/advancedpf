@@ -7,7 +7,6 @@
 //
 // SCREENS=phone          run one screen only (desktop, phone)
 // TODAY=2027-01-01       pretend it is this day (dev server only; default 2026-08-15, so runs are repeatable)
-// LIBRARIES=npm          load Chart.js and the rest from the npm registry when the CDNs are blocked
 // EXTRA_HEADERS='{...}'  headers to send to the server only, such as the ones the sign-in gate adds
 import assert from 'assert/strict';
 import { spawn } from 'child_process';
@@ -15,9 +14,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { chromium } from 'playwright';
-import { generate, writeDataset } from '../../scripts/generate-mock-data.mjs';
+import { ACCOUNTS, generate, writeDataset } from '../../scripts/generate-mock-data.mjs';
 import { REPO_ROOT } from '../js/helpers.mjs';
-import { serveLibrariesFromNpm } from './local-libraries.mjs';
 
 const SCREENS = {
     desktop: { viewport: { width: 1400, height: 1000 } },
@@ -38,6 +36,9 @@ const today = ownServer ? process.env.TODAY || '2026-08-15' : null;
 const extraHeaders = JSON.parse(process.env.EXTRA_HEADERS || '{}');
 const shots = path.resolve(process.env.SCREENSHOT_DIR || 'screenshots');
 const screens = process.env.SCREENS?.split(',') || Object.keys(SCREENS);
+
+// The container is filled with the same generator's data, for the real day.
+const dataset = generate({ seed: 42, ...(today && { today }) });
 
 let failures = 0;
 
@@ -108,13 +109,49 @@ const labelsOf = (page, id) => page.evaluate(i => window.Chart.getChart(i).data.
 const treemapOf = (page, id) => page.evaluate(
     i => window.Chart.getChart(i).data.datasets[0].tree.map(t => t.label), id);
 
+/**
+ * Watch everything the page sends, logs or keeps, and report any of it that holds the owner's data.
+ * The mock account names and amounts stand in for the real ones.
+ */
+async function watchForLeaks(context) {
+    const names = Object.keys(ACCOUNTS);
+    const amounts = Object.values(dataset.csv).flat().flatMap(row => Object.values(row))
+        .filter(v => typeof v === 'number' && Math.abs(v) >= 10000).map(v => String(Math.abs(v)));
+    assert.ok(names.length > 5 && amounts.length > 100, 'found no mock data to look for');
+    const privateParts = (text) => [...names, ...new Set(amounts)].filter(part => text.includes(part)).slice(0, 3);
+
+    const found = [];
+    const check = (where, text) => {
+        const parts = privateParts(text);
+        if (parts.length) found.push(`${where} holds private data: ${parts.join(', ')}`);
+    };
+    // A request can only ask for a file: no other site, no body, nothing in the address but the cache-busting time.
+    context.on('request', (r) => {
+        const url = new URL(r.url());
+        if (['data:', 'blob:'].includes(url.protocol)) return;
+        if (url.origin !== new URL(baseUrl).origin) found.push(`a request to another site: ${url.origin}`);
+        if (r.method() !== 'GET' || r.postData()) found.push(`the page sent something: ${r.method()} ${url.pathname}`);
+        if (!/^(\?t=\d+)?$/.test(url.search)) found.push(`unexpected text in an address: ${url.pathname}${url.search}`);
+        check('an address', decodeURIComponent(r.url()));
+    });
+    context.on('page', p => p.on('websocket', () => found.push('the page opened a websocket')));
+    context.on('console', m => check('the console', m.text()));
+    return {
+        found,
+        async checkStorage(page) {
+            check('browser storage', await page.evaluate(async () => JSON.stringify(
+                [{ ...localStorage }, { ...sessionStorage }, document.cookie, await indexedDB.databases(), await caches.keys()])));
+        },
+    };
+}
+
 // ---------------------------------------------------------------------------
 // The click-through
 // ---------------------------------------------------------------------------
 
 async function clickThrough(browser, screen) {
     const context = await browser.newContext({ ...SCREENS[screen], timezoneId: 'UTC' });
-    if (process.env.LIBRARIES === 'npm') await serveLibrariesFromNpm(context);
+    const leaks = await watchForLeaks(context);
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     if (today) await page.clock.install({ time: new Date(`${today}T12:00:00Z`) });
@@ -128,11 +165,11 @@ async function clickThrough(browser, screen) {
     page.on('requestfailed', r => errors.push(`could not load ${r.url()}`));
 
     let count = 0;
-    const step = async (name, run, { shot = 'screen' } = {}) => {
+    const step = async (name, run, { shot = 'screen', expected = null } = {}) => {
         errors = [];
         const problems = [];
         try { await run(); } catch (e) { problems.push(e.message); }
-        problems.push(...errors);
+        problems.push(...errors.filter(e => !expected?.test(e)));
         const file = `${screen}-${String(++count).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/g, '-')}.png`;
         const target = shot === 'screen' || shot === 'page' ? page : page.locator(shot);
         await target.screenshot({ path: path.join(shots, file), ...(shot === 'page' && { fullPage: true }) })
@@ -325,6 +362,27 @@ async function clickThrough(browser, screen) {
         }, { shot: 'page' });
     }
 
+    await step('private data stays in the page', async () => {
+        await leaks.checkStorage(page);
+        assert.equal([...new Set(leaks.found)].join('\n'), '');
+        // The page's own rules, for the day a mistake or a bad library does try.
+        const refused = await page.evaluate(async () => {
+            const outside = 'https://example.com/';
+            const script = Object.assign(document.createElement('script'), { src: outside });
+            const load = new Promise((done) => { script.onload = () => done(false); script.onerror = () => done(true); });
+            document.head.append(script);
+            const blocked = [];
+            document.addEventListener('securitypolicyviolation', e => blocked.push(e.effectiveDirective));
+            await fetch(outside).catch(() => {});
+            navigator.sendBeacon(outside, 'x');
+            new Image().src = outside;
+            await load;
+            await new Promise(r => setTimeout(r, 200));
+            return blocked;
+        });
+        for (const rule of ['script-src-elem', 'connect-src', 'img-src']) assert.ok(refused.includes(rule), `${rule} let a request to another site out`);
+    }, { expected: /Content Security Policy|example\.com/ });
+
     await context.close();
 }
 
@@ -335,7 +393,7 @@ let server, browser;
 try {
     fs.mkdirSync(shots, { recursive: true });
     if (ownServer) {
-        writeDataset(generate({ seed: 42, today }), mock);
+        writeDataset(dataset, mock);
         server = spawn('python3', [path.join(REPO_ROOT, 'scripts', 'serve.py'), String(PORT),
             '--data-dir', mock, '--generated-dir', path.join(mock, 'web-data')], { stdio: ['ignore', 'ignore', 'ignore'] });
         await new Promise(r => setTimeout(r, 1000));
