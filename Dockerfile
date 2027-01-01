@@ -1,0 +1,25 @@
+# AdvancedPF web app: the dashboard and its server. Holds no data; the database is mounted at /db.
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/server
+WORKDIR /app
+
+COPY server/requirements.txt server/
+RUN pip install --no-cache-dir --root-user-action=ignore -r server/requirements.txt
+
+COPY server/advancedpf_server server/advancedpf_server
+COPY scripts/fetch-index-returns.py scripts/fetch-position-info.py \
+     scripts/fetch-position-holdings.py scripts/fetch-budget-data.py scripts/
+COPY web web
+
+RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin app \
+    && install -d -o app -g app -m 700 /db
+USER app
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+
+ENTRYPOINT ["python", "-m", "advancedpf_server"]
+# Won't start like this on purpose: add --require-group GROUP (behind the sign-in gate) or --no-sign-in (mock data).
+CMD ["serve", "--db", "/db/advancedpf.db", "--host", "0.0.0.0"]

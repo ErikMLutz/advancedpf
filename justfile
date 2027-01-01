@@ -21,6 +21,17 @@ serve-mock port="8000":
     node scripts/generate-mock-data.mjs --out mock-data
     python3 scripts/serve.py {{port}} --data-dir mock-data --generated-dir mock-data/web-data
 
+# Serve the dashboard on mock data from a database, as the hosted app does
+serve-mock-db port="8000":
+    node scripts/generate-mock-data.mjs --out mock-data
+    PYTHONPATH=server python3 -m advancedpf_server import --db mock-data/mock.db --from mock-data --generated mock-data/web-data --replace
+    PYTHONPATH=server python3 -m advancedpf_server serve --db mock-data/mock.db --port {{port}} --no-sign-in
+
+# Build the container image and check it on mock data (needs Docker)
+test-image:
+    docker build -t advancedpf:test .
+    test/image.sh advancedpf:test
+
 # Generate fictional mock data into mock-data/ (safe: refuses to write into data/)
 mock-data:
     node scripts/generate-mock-data.mjs --out mock-data

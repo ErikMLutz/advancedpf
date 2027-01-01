@@ -12,7 +12,7 @@ import re
 import yaml
 
 from . import db
-from .files import ACCOUNT_TYPES, CSV_FILES, MANIFEST_FIELDS, OPTIONAL_FILES, REQUIRED_FILES
+from .files import ACCOUNT_TYPES, CSV_FILES, GENERATED_FILES, MANIFEST_FIELDS, OPTIONAL_FILES, REQUIRED_FILES
 
 DATE_RE = re.compile(r'^\d{4}-\d{2}(-\d{2})?$')
 
@@ -121,9 +121,30 @@ def read_folder(folder):
     return parsed, problems, warnings
 
 
-def import_folder(conn, folder, replace=False):
-    """Import `folder` into `conn` in one transaction. Returns a dict of counts and warnings."""
+def read_generated(folder):
+    """Market data JSON files in `folder`. Returns (name -> text, problems)."""
+    found, problems = {}, []
+    for name in GENERATED_FILES:
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            with open(path) as f:
+                text = f.read()
+            try:
+                json.loads(text)
+                found[name] = text
+            except ValueError:
+                problems.append(f'{name}: not valid JSON')
+    return found, problems
+
+
+def import_folder(conn, folder, replace=False, generated=None):
+    """Import `folder` into `conn` in one transaction. Returns a dict of counts and warnings.
+
+    generated: an optional folder of market data JSON (web/data) to store as well.
+    """
     parsed, problems, warnings = read_folder(folder)
+    market, market_problems = read_generated(generated) if generated else ({}, [])
+    problems += market_problems
     if problems:
         raise ImportError_(problems)
     if not db.is_empty(conn) and not replace:
@@ -152,6 +173,11 @@ def import_folder(conn, folder, replace=False):
         conn.execute('INSERT INTO documents (name, content) VALUES (?, ?)', ('manifest_extra', json.dumps(rest)))
         if parsed['budget'] is not None:
             conn.execute('INSERT INTO documents (name, content) VALUES (?, ?)', ('budget', json.dumps(parsed['budget'])))
+
+        for name, text in market.items():
+            db.set_document(conn, f'generated:{name}', text)
+        if os.path.exists(os.path.join(folder, 'MOCK_DATA')):
+            db.set_document(conn, 'mock', 'true')
 
         for name, data in parsed['csv'].items():
             table, kind, required, _numeric = CSV_FILES[name]

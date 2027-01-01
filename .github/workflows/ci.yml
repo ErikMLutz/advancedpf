@@ -22,10 +22,10 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install Python test tools
-        run: pip install pytest pyyaml
+        run: pip install pytest pyyaml $(grep '^sqlcipher3==' server/requirements.txt)
       - name: JavaScript tests (mock data generator, dashboard data processing)
         run: node --test 'test/js/*.test.mjs'
-      - name: Python tests (database import/export, dev server, repo guard)
+      - name: Python tests (database, web server, market data job, dev server, repo guard)
         run: python -m pytest -q test/py
 
   browser:
@@ -49,3 +49,60 @@ jobs:
         with:
           name: dashboard-screenshots
           path: screenshots/
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the image
+        run: docker build -t advancedpf:test .
+      - name: Check it on mock data, encrypted and behind the sign-in check
+        run: KEEP=1 test/image.sh advancedpf:test 8010
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Open the dashboard served by the container
+        run: node test/e2e/smoke.mjs
+        env:
+          BASE_URL: http://127.0.0.1:8010
+          EXTRA_HEADERS: '{"Remote-User": "test", "Remote-Groups": "private"}'
+          SCREENSHOT_DIR: screenshots
+      - name: Server log
+        if: always()
+        run: docker logs advancedpf-test
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-screenshots
+          path: screenshots/
+
+  # After a merge to main: publish the image to GitHub's container registry.
+  # The only job with write access, and it never runs for a pull request.
+  publish:
+    needs: [unit, browser, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build, check and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build -t "$image:latest" -t "$image:sha-${GITHUB_SHA::12}" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          test/image.sh "$image:latest"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$image"

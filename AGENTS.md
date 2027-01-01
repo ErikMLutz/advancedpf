@@ -19,6 +19,8 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
 - `just test-browser` — opens the dashboard on mock data in Chromium and saves screenshots (needs Playwright). CI runs this and keeps the screenshots as an artifact.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/` — the database layer: `schema.sql`, the one-time CSV import (`python -m advancedpf_server import`), and an export back to the same file formats. Its output never prints amounts or account names.
+- `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, and builds `/realdata/*` and `/data/*.json` from the database. `just serve-mock-db` runs it on mock data. A new data file must be added to `files.py` (`CSV_FILES` or `GENERATED_FILES`) or the server won't serve it. Logs must never contain amounts, account names or tickers.
+- `just test-image` — builds the container image and checks it on mock data (needs Docker). CI does this on every pull request and publishes the image after a merge to `main`.
 - The repository is public: commit no real numbers, account names, hostnames, addresses or secrets.
 
 ## Overview

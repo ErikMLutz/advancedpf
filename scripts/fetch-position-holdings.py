@@ -23,6 +23,7 @@ Requires: pip install yfinance requests
 
 import csv
 import json
+import os
 import re
 import time
 import sys
@@ -35,9 +36,9 @@ import requests
 import yfinance as yf
 
 BASE = Path(__file__).parent.parent
-POSITIONS_CSV = BASE / 'data' / 'positions.csv'
-HOLDINGS_OUTPUT = BASE / 'web' / 'data' / 'position_holdings.json'
-SECTORS_OUTPUT = BASE / 'web' / 'data' / 'position_sectors.json'
+POSITIONS_CSV = Path(os.environ.get('ADVANCEDPF_DATA_DIR', BASE / 'data')) / 'positions.csv'
+HOLDINGS_OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 'data')) / 'position_holdings.json'
+SECTORS_OUTPUT = Path(os.environ.get('ADVANCEDPF_GENERATED_DIR', BASE / 'web' / 'data')) / 'position_sectors.json'
 
 SEC_HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; personal-finance-dashboard; contact@example.com)'}
 NPORT_NS = {'n': 'http://www.sec.gov/edgar/nport'}

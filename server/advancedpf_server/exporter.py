@@ -26,6 +26,11 @@ def _headers(conn, name, required):
     return json.loads(row[0]) if row else list(required)
 
 
+def has_csv(conn, name):
+    """Was this file imported? (An empty file still counts.)"""
+    return conn.execute('SELECT 1 FROM documents WHERE name = ?', (f'headers:{name}',)).fetchone() is not None
+
+
 def export_csv(conn, name):
     table, kind, required, _numeric = CSV_FILES[name]
     headers = _headers(conn, name, required)
@@ -82,7 +87,7 @@ def export_folder(conn, folder):
     os.makedirs(folder, exist_ok=True)
     written = []
     for name in CSV_FILES:
-        if conn.execute('SELECT 1 FROM documents WHERE name = ?', (f'headers:{name}',)).fetchone():
+        if has_csv(conn, name):
             with open(os.path.join(folder, name), 'w', newline='') as f:
                 f.write(export_csv(conn, name))
             written.append(name)
