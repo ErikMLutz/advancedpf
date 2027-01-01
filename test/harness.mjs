@@ -144,6 +144,14 @@ async function look(browser, name, screen) {
     page.on('pageerror', e => problems.push(`page error: ${e.message}`));
     page.on('console', m => { if (['error', 'warning'].includes(m.type())) notes.push(`${m.type()}: ${m.text()}`); });
     page.on('response', r => { if (r.status() >= 400) notes.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+    // A chart drawn while its section is still hidden has no size. It usually recovers, but on a slow load it can stay blank.
+    await page.addInitScript(() => {
+        window.drawnHidden = [];
+        document.addEventListener('DOMContentLoaded', () => window.Chart.register({
+            id: 'drawnHidden',
+            beforeInit: ({ canvas }) => { if (!canvas.parentElement.offsetHeight) window.drawnHidden.push(canvas.id); },
+        }));
+    });
     const shot = (label, fullPage = false) => page.screenshot({ path: path.join(out, `${name}-${screen}-${label}.png`), fullPage });
     let report;
     try {
@@ -163,6 +171,7 @@ async function look(browser, name, screen) {
         }
         if (args.do) await (await import(path.resolve(args.do))).default({ page, shot, note: text => notes.push(text) });
         report = await describe(page);
+        problems.push(...(await page.evaluate(() => window.drawnHidden)).map(id => `${id} was drawn before its section was visible`));
         await shot('page', scenario.vault !== false);
         if (scenario.vault !== false && !args.do) {
             for (const view of ['underlying', 'sectors']) {
