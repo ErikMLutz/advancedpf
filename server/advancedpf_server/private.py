@@ -10,9 +10,9 @@ import re
 import sqlite3
 import threading
 
-# The dashboard's data files, and its private settings.
+# The dashboard's data files, its private settings, and what became of the inbox entries.
 DOCUMENTS = ['cash.csv', 'property.csv', 'debt.csv', 'securities.csv', 'credit.csv', 'cash_spending.csv',
-             'positions.csv', 'income.csv', 'savings.csv', 'manifest.yaml', 'budget.yaml', 'settings.json']
+             'positions.csv', 'income.csv', 'savings.csv', 'manifest.yaml', 'budget.yaml', 'settings.json', 'inbox.json']
 
 SCHEMA = '''
 CREATE TABLE vaults (              -- the locked keys
@@ -105,6 +105,17 @@ class PrivateStore:
         with self._lock:
             rows = self._conn.execute('SELECT name, MAX(version), nonce, data FROM documents GROUP BY name').fetchall()
         return {name: {'version': version, 'nonce': nonce, 'data': data} for name, version, nonce, data in rows}
+
+    def versions(self, name):
+        """When each version of a document was saved, newest first."""
+        with self._lock:
+            rows = self._conn.execute('SELECT version, saved_at FROM documents WHERE name = ? ORDER BY version DESC', (name,)).fetchall()
+        return [{'version': version, 'saved_at': at} for version, at in rows]
+
+    def version(self, name, version):
+        with self._lock:
+            row = self._conn.execute('SELECT nonce, data FROM documents WHERE name = ? AND version = ?', (name, version)).fetchone()
+        return {'version': version, 'nonce': row[0], 'data': row[1]} if row else None
 
     def save_vault(self, version, vault, content):
         check_vault(vault)

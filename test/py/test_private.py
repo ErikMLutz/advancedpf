@@ -84,3 +84,12 @@ def test_another_kind_of_database_is_not_opened(tmp_path):
     conn.close()
     with pytest.raises(RuntimeError):
         private.PrivateStore(str(tmp_path / 'old.db'))
+
+
+def test_earlier_versions_can_be_read(store):
+    first, second = sealed(name='cash.csv', version=1), sealed(name='cash.csv', version=2)
+    store.save_documents([first])
+    store.save_documents([second])
+    assert [v['version'] for v in store.versions('cash.csv')] == [2, 1]
+    assert store.version('cash.csv', 1) == {'version': 1, 'nonce': first['nonce'], 'data': first['data']}
+    assert store.version('cash.csv', 3) is None and store.versions('debt.csv') == []

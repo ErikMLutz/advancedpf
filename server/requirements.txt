@@ -1,4 +1,8 @@
-# What the container image installs, for scripts/fetch-*.py (market data)
+# What the container image installs
+# For scripts/fetch-*.py (market data)
 PyYAML==6.0.5
 requests==2.34.2
 yfinance==1.9.0
+# For the write-only MCP
+cryptography==51.0.1
+mcp==2.4.1

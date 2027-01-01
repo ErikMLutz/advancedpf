@@ -3,6 +3,8 @@
   /                 the dashboard (web/)
   /vault            the locked keys. GET, and POST to save a new version
   /documents        the encrypted data files. GET, and POST to save new versions
+  /documents/NAME   GET the list of its saved versions, and /documents/NAME/VERSION for one of them
+  /inbox            GET the encrypted entries from the write-only MCP
   /tickers          POST the ticker symbols to look up
   /data/*.json      market data, and prices/TICKER.json
   /healthz          200 when the databases can be read; needs no sign-in, returns no data
@@ -17,7 +19,7 @@ import sys
 import threading
 import urllib.parse
 
-from . import market, private
+from . import inbox, market, private
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WEB_DIR = os.path.join(ROOT, 'web')
@@ -29,10 +31,13 @@ class Store:
 
     mock: the data is fictional. Responses say so, and its tickers are never looked up.
     on_new_tickers: called when the list of tickers changed.
+    inbox_path: the database the write-only MCP adds to.
     """
 
-    def __init__(self, path, market_path, mock=False, on_new_tickers=None):
+    def __init__(self, path, market_path, mock=False, on_new_tickers=None, inbox_path=None):
         self.private = private.PrivateStore(path)
+        self._inbox = inbox.Inbox(inbox_path) if inbox_path else None
+        self._share_inbox_key()
         self.mock = mock
         self._on_new_tickers = on_new_tickers
         self._market_lock = threading.Lock()
@@ -40,8 +45,23 @@ class Store:
 
     def check(self):
         self.private.check()
+        if self._inbox:
+            self._inbox.check()
         with self._market_lock:
             self._market.execute('SELECT 1 FROM tickers LIMIT 1').fetchone()
+
+    def save_vault(self, version, vault):
+        self.private.save_vault(version, vault, json.dumps(vault))
+        self._share_inbox_key()
+
+    def _share_inbox_key(self):
+        """Give the MCP the public key it encrypts with. Also at every start, which repairs a wrong one."""
+        _, content = self.private.vault()
+        if self._inbox and content:
+            self._inbox.set_public_key(json.loads(content)['inbox']['publicKey'])
+
+    def inbox_entries(self):
+        return self._inbox.entries() if self._inbox else []
 
     def market_data(self, name):
         """The file's text, or None."""
@@ -65,6 +85,8 @@ class Store:
 
     def close(self):
         self.private.close()
+        if self._inbox:
+            self._inbox.close()
         with self._market_lock:
             self._market.close()
 
@@ -123,6 +145,12 @@ def make_handler(store, web_dir, require_group):
                 return self._json(f'{{"version": {version}, "vault": {content or "null"}}}')
             if path == '/documents':
                 return self._json(json.dumps(store.private.documents()))
+            if path.startswith('/documents/'):
+                name, _, version = path.removeprefix('/documents/').partition('/')
+                found = store.private.version(name, int(version)) if version else store.private.versions(name)
+                return self._json(json.dumps(found)) if found else self._refuse(404, 'not found')
+            if path == '/inbox':
+                return self._json(json.dumps(store.inbox_entries()))
             if path.startswith('/data/'):
                 text = store.market_data(path.removeprefix('/data/'))
                 return self._json(text) if text is not None else self._refuse(404, 'not found')
@@ -147,7 +175,7 @@ def make_handler(store, web_dir, require_group):
             if not isinstance(body, dict):
                 raise private.Refused
             if path == '/vault':
-                store.private.save_vault(body.get('version'), body.get('vault'), json.dumps(body.get('vault')))
+                store.save_vault(body.get('version'), body.get('vault'))
             elif path == '/documents':
                 store.private.save_documents(body.get('documents'))
             else:
