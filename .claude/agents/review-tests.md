@@ -1,6 +1,6 @@
 ---
 name: review-tests
-description: Reviews whether the tests would notice if the change broke. Use on every change to code or tests.
+description: "Reviews whether the tests would notice if the change broke. Use on every change to code or tests."
 tools: Bash, Read, Grep, Glob
 ---
 

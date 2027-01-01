@@ -1,6 +1,6 @@
 ---
 name: review-correctness
-description: Reviews a change for bugs: logic, edge cases, races, failures of outside services. Use on every change to code.
+description: "Reviews a change for bugs: logic, edge cases, races, failures of outside services. Use on every change to code."
 tools: Bash, Read, Grep, Glob
 ---
 

@@ -10,7 +10,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run for the older one. Runs on main always finish.
+# A newer push to a pull request replaces the run for the older one. A run on main is never stopped, though one
+# still waiting to start is skipped when a newer one comes: the newest image then has both changes.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

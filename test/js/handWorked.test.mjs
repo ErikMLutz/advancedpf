@@ -94,6 +94,14 @@ test('planned savings', () => {
     assert.equal(ctx.computeBudgetSavings(entries, true).totalPlanned, 190);
 });
 
+// 1000 in a fund that is all AAA and BBB, and 200 of AAA itself.
+test('shares held directly are added to the same shares inside funds', () => {
+    const positions = { retirement: [{ label: 'FUND', value: 1000 }], nonRetirement: [{ label: 'AAA', value: 200 }] };
+    const rows = plain(ctx.computeUnderlyingPositions(positions, { FUND: { AAA: 0.3, BBB: 0.7 }, AAA: {} }));
+    near(rows.find(r => r.label === 'AAA').value, 500);
+    near(rows.find(r => r.label === 'BBB').value, 700);
+});
+
 // 1000 in a fund that is 30% AAA, and 200 of AAA itself: 300 + 200 = 500 AAA. The other 700 must not vanish.
 test('money inside funds adds up', { todo: 'known bug: what the list of holdings does not cover is left out' }, () => {
     const positions = { retirement: [{ label: 'FUND', value: 1000 }], nonRetirement: [{ label: 'AAA', value: 200 }] };
