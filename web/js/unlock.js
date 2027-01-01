@@ -81,7 +81,7 @@ document.addEventListener('alpine:init', () => {
                     await saveVault(pending.vault);
                     await openDataSource(pending.passkey.id, pending.passkey.secret);
                     this.recoveryKey = '';
-                    this.next();
+                    await this.next();
                 });
             },
 
@@ -89,7 +89,7 @@ document.addEventListener('alpine:init', () => {
                 return this.run(async () => {
                     const { id, secret } = await this.askForPasskey();
                     await openDataSource(id, secret);
-                    this.next();
+                    await this.next();
                 });
             },
 
@@ -114,16 +114,17 @@ document.addEventListener('alpine:init', () => {
 
             async useAsReplacement(passkey) {
                 await saveVault(await addPasskey(dataSource.vault, 'recovery', pending.secret, passkey));
-                this.next();
+                await this.next();
             },
 
-            next() {
+            async next() {
                 pending = null;
                 if (!dataSource.files['manifest.yaml']) {
                     this.step = 'import';
                     return;
                 }
                 sendTickers().catch(() => {}); // prices can wait
+                await readInbox().catch((e) => { inbox.error = `new card payments could not be added: ${e.message}`; });
                 this.step = 'done';
                 markDataReady();
             },
@@ -139,7 +140,7 @@ document.addEventListener('alpine:init', () => {
                         throw new Error('nothing was saved, because of:');
                     }
                     await saveDataFiles(files);
-                    this.next();
+                    await this.next();
                 });
             },
         };
@@ -176,7 +177,7 @@ document.addEventListener('alpine:init', () => {
                     if (problems.length) return 'nothing was saved, because of:';
                     await saveDataFiles(files);
                     await sendTickers().catch(() => {});
-                    return `saved ${Object.keys(files).length} files with ${rows} rows. lock and unlock to see them.`;
+                    return `saved ${Object.keys(files).length} files with ${rows} rows.`;
                 });
             },
 

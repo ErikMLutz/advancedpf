@@ -15,6 +15,7 @@ const dataSource = {
     vault: null, vaultVersion: 0, key: null,
     files: {},     // name -> text
     versions: {},  // name -> version of the newest saved copy
+    changed: false, // saved something the charts don't show yet
 };
 
 /** Ask the server which kind it is. In 'files' mode there is nothing to unlock. */
@@ -61,9 +62,7 @@ async function saveVault(vault) {
 /** Open the vault with a passkey or recovery key secret, and decrypt every file. */
 async function openDataSource(slotId, secret) {
     dataSource.key = await unlockVault(dataSource.vault, slotId, secret);
-    const response = await fetch('documents');
-    if (!response.ok) throw new Error(`the server said ${response.status}`);
-    for (const [name, { version, ...sealed }] of Object.entries(await response.json())) {
+    for (const [name, { version, ...sealed }] of Object.entries(await getFromServer('documents'))) {
         dataSource.files[name] = await openDocument(dataSource.key, dataSource.vault, name, version, sealed);
         dataSource.versions[name] = version;
     }
@@ -80,7 +79,22 @@ async function saveDataFiles(files) {
     for (const { name, version } of documents) {
         dataSource.files[name] = files[name];
         dataSource.versions[name] = version;
+        if (!['settings.json', 'inbox.json'].includes(name)) dataSource.changed = true;
     }
+}
+
+async function getFromServer(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`the server said ${response.status}`);
+    return response.json();
+}
+
+/** Every saved version of a file, newest first: [{version, saved_at}] */
+const documentVersions = (name) => getFromServer(`documents/${name}`);
+
+/** The text of an earlier version. */
+async function readDocumentVersion(name, version) {
+    return openDocument(dataSource.key, dataSource.vault, name, version, await getFromServer(`documents/${name}/${version}`));
 }
 
 /** Tell the server which prices to look up. Ticker symbols are all it gets. */

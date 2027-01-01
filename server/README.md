@@ -18,6 +18,8 @@ Commands (`python -m advancedpf_server COMMAND`, from `server/` or with `PYTHONP
 
 Open the app, create a passkey, save the recovery key, and pick the data folder. The page checks the files, encrypts them and saves them. Passkeys belong to one web address, so settle on the address first. Losing every passkey and the recovery key means losing the data.
 
+Add entries with the + button. Settings > Data has an editor for each file, its earlier versions, and a download of everything.
+
 Data is locked again after a reload or 15 minutes without use.
 
 ## Sign-in check

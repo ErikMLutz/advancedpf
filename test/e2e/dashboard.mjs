@@ -315,7 +315,7 @@ async function clickThrough(browser, screen) {
     await positionsButton('overall').click().catch(() => {});
 
     const openSettings = async (tab) => {
-        if (!await page.getByRole('heading', { name: 'Settings' }).isVisible()) await page.locator('.top-icons button').click();
+        if (!await page.getByRole('heading', { name: 'Settings' }).isVisible()) await page.locator('.top-icons button[aria-label="settings"]').click();
         await page.getByRole('button', { name: tab, exact: true }).click();
     };
     const closeSettings = async () => {
