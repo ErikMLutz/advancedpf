@@ -1590,6 +1590,9 @@
                                                               class="ml-2 text-sm"
                                                               :style="{ color: theme.classified.textSubtle }"
                                                               x-text="`(net ${formatAccountCurrency(row.netValue)})`"></span>
+                                                        <div x-show="row.oldBalance" style="font-size: 0.7rem; line-height: 1.4;"
+                                                             :style="{ color: theme.classified.chartWarn }"
+                                                             x-text="`last entry ${row.oldBalance}`"></div>
                                                     </td>
                                                 </tr>
                                             </template>
@@ -1645,8 +1648,43 @@
                                                         :style="`color: ${theme.classified.textSubtle};`"
                                                         x-text="row.taxTreatment !== 'taxable' ? row.taxTreatment : ''"></td>
                                                     <td class="py-3 font-light text-right"
-                                                        :style="`color: ${theme.classified.text};`"
-                                                        x-text="formatAccountCurrency(row.value)"></td>
+                                                        :style="`color: ${theme.classified.text};`">
+                                                        <span x-text="formatAccountCurrency(row.value)"></span>
+                                                        <div x-show="row.oldBalance" style="font-size: 0.7rem; line-height: 1.4;"
+                                                             :style="{ color: theme.classified.chartWarn }"
+                                                             x-text="`last entry ${row.oldBalance}`"></div>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </template>
+
+                            <!-- Counted in net worth, but in neither table -->
+                            <template x-if="accountsData.other.length > 0">
+                                <div class="mb-8">
+                                    <h2 class="text-xl font-light mb-1" :style="`color: ${theme.classified.textSubtle};`">
+                                        also in net worth
+                                        <span class="opacity-50 text-base ml-1" x-text="`(${formatAccountCurrency(accountsData.otherTotal)})`"></span>
+                                    </h2>
+                                    <p class="text-sm font-light mb-4" :style="`color: ${theme.classified.textSubtle};`">
+                                        accounts missing from manifest.yaml, and debts that don't belong to a property you own. if one is closed, give it a last entry of 0 under settings, data, edit a file.
+                                    </p>
+                                    <table class="w-full">
+                                        <tbody>
+                                            <template x-for="row in accountsData.other" :key="row.account">
+                                                <tr :style="`border-bottom: 1px solid ${theme.classified.backgroundAlt};`">
+                                                    <td class="py-3 font-light" style="overflow-wrap: anywhere;" :style="`color: ${theme.classified.text};`">
+                                                        <span x-text="row.title"></span>
+                                                        <div class="text-sm" :style="`color: ${theme.classified.textSubtle};`" x-text="row.category"></div>
+                                                    </td>
+                                                    <td class="py-3 font-light text-right" :style="`color: ${theme.classified.text};`">
+                                                        <span x-text="formatAccountCurrency(row.value)"></span>
+                                                        <div x-show="row.oldBalance" style="font-size: 0.7rem; line-height: 1.4;"
+                                                             :style="{ color: theme.classified.chartWarn }"
+                                                             x-text="`last entry ${row.oldBalance}`"></div>
+                                                    </td>
                                                 </tr>
                                             </template>
                                         </tbody>

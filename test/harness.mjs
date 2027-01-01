@@ -46,7 +46,7 @@ const SCENARIOS = {
         empty: NO_HOLDINGS,
     },
     'partly-updated': {
-        about: 'only one account has an entry in the newest month',
+        about: 'only one account has an entry in the newest month, one was last updated long ago, and one is missing from the list of accounts',
         // Debts stay: their rows are filled in ahead of time, up to the last payment.
         prepare: ({ dir }) => {
             for (const name of ['cash.csv', 'property.csv', 'securities.csv', 'positions.csv']) {
@@ -54,10 +54,15 @@ const SCENARIOS = {
                 const [head, ...rows] = fs.readFileSync(file, 'utf8').trim().split('\n');
                 const newest = rows.map(r => r.slice(0, 7)).sort().at(-1);
                 const keep = name === 'cash.csv' ? rows.findIndex(r => r.startsWith(newest)) : -1;
-                fs.writeFileSync(file, [head, ...rows.filter((r, n) => !r.startsWith(newest) || n === keep)].join('\n') + '\n');
+                fs.writeFileSync(file, [head, ...rows.filter((r, n) => (!r.startsWith(newest) || n === keep)
+                    && !(r.includes('/hsa,') && r >= `${today.slice(0, 4) - 1}-06`))].join('\n') + '\n');
             }
+            fs.appendFileSync(path.join(dir, 'cash.csv'), '2024-02-29,/oldbank/forgotten,1234.50\n');
         },
-        verify: ({ newestEntries }) => newestEntries === 1 || `${newestEntries} accounts have an entry in the newest month, not 1`,
+        verify: ({ newestEntries, oldBalances }) => [
+            newestEntries !== 1 && `${newestEntries} accounts have an entry in the newest month, not 1`,
+            oldBalances.length !== 2 && `${oldBalances.length} accounts say their balance is old, not 2`,
+        ].filter(Boolean).join(' and ') || true,
     },
     'first-visit': { about: 'nothing has been set up', vault: false },
 };
@@ -108,6 +113,13 @@ const describe = page => page.evaluate(() => {
     const newest = Math.max(...entries.map(e => e.date.getFullYear() * 12 + e.date.getMonth()));
     // The amount in a point of a line, bar, doughnut, treemap or sankey chart
     const amount = (meta, p) => typeof p === 'number' ? p : p?.[meta.vScale?.axis] ?? p?.v ?? p?.flow;
+    // The same money, as four parts of the page work it out.
+    const netWorth = app.netWorthData && Object.fromEntries(Object.entries({
+        'all time': app.netWorthData.values.at(-1),
+        'last twelve months': app.netWorth12MonthsData.at(-1).value,
+        'asset allocation': app.assetAllocationData.reduce((sum, a) => sum + a.value, 0) + app.accountsData.otherTotal,
+        accounts: app.accountsData.nonRetirementTotal + app.accountsData.retirementTotal + app.accountsData.otherTotal,
+    }).map(([name, value]) => [name, Math.round(value)]));
     return {
         newestEntries: new Set(entries.filter(e => e.date.getFullYear() * 12 + e.date.getMonth() === newest).map(e => e.account)).size,
         headings: [...document.querySelectorAll('h1, h2, h3')].filter(seen).map(h => h.innerText.trim()).filter(Boolean),
@@ -118,6 +130,10 @@ const describe = page => page.evaluate(() => {
             const drawn = !!chart?.getSortedVisibleDatasetMetas().some(m => m._parsed.some(p => Number.isFinite(amount(m, p)) && amount(m, p) !== 0));
             return [canvas.id, seen(note) ? `says "${note.innerText}"` : !seen(canvas) ? 'hidden' : drawn ? 'drawn' : 'BLANK'];
         })),
+        netWorth,
+        historyStart: app.netWorthData?.months[0],
+        oldestEntry: entries.length ? new Date(Math.min(...entries.map(e => e.date))).toLocaleDateString('en-CA').slice(0, 7) : undefined,
+        oldBalances: [...document.querySelectorAll('#accounts-section td')].filter(seen).map(td => td.innerText).filter(t => t.includes('last entry')),
         wider: document.documentElement.scrollWidth - innerWidth,
     };
 });
@@ -177,7 +193,8 @@ async function look(browser, name, screen) {
             await page.getByRole('button', { name: 'not now' }).click();
             await page.getByText('Loading Financial Data').waitFor({ state: 'hidden' });
             await page.waitForFunction(() => window.Chart.getChart('netWorthChart'));
-            if (args.year) await page.locator('nav[aria-label="select year"]').getByRole('button', { name: args.year, exact: true }).click();
+            // Not by its button: the years in the middle are behind "···"
+            if (args.year) await page.evaluate(y => window.Alpine.$data(document.querySelector('[x-data="dashboard"]')).setYear(y), args.year);
             if (args.theme) await pickTheme(page, args.theme);
             await page.waitForTimeout(1500); // the charts' opening animation
         }
@@ -208,8 +225,11 @@ async function look(browser, name, screen) {
     for (const [id, how] of Object.entries(report?.charts ?? {})) {
         if (how === 'BLANK' && (args.year || args.do)) problems.push(`${id} is blank and doesn't say why`);
     }
-    const verdict = report && scenario.verify ? scenario.verify(report) : true;
+    const verdict = report && scenario.verify && !args.year && !args.do ? scenario.verify(report) : true;
     if (verdict !== true) problems.push(`this isn't the situation it should be: ${verdict}`);
+    if (report?.historyStart !== report?.oldestEntry) problems.push(`the history starts in ${report.historyStart}, but the oldest entry is from ${report.oldestEntry}`);
+    const worths = Object.values(report?.netWorth ?? {});
+    if (Math.max(...worths) - Math.min(...worths) > 1) problems.push(`net worth differs: ${JSON.stringify(report.netWorth)}`);
     if (report?.wider > 1) problems.push(`the page is ${report.wider}px wider than the screen`);
     await context.close();
     return { scenario: name, screen, browser: args.browser, problems, ...report, notes: [...new Set(notes)] };

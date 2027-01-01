@@ -37,19 +37,41 @@ const MANIFEST = [
 test('a month with no entries keeps the last balance; the newest entry in a month wins', () => {
     const s = snapshot(['2026-01-05', 'bank', 100], ['2026-01-28', 'bank', 130]);
     assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [130, 130, 130]);
-    assert.deepEqual(plain(s.valueByAccount()), [{ account: 'bank', value: 130 }]);
+    assert.deepEqual(plain(s.valueByAccount()), [{ account: 'bank', value: 130, asOf: '2026-01' }]);
 });
 
 // January 100 + 50. In February only the bank was updated, to 110; the broker still has its 50.
-test('an account that was not updated this month still counts', { todo: 'known bug: the month\'s total leaves it out' }, () => {
+test('an account that was not updated this month still counts', () => {
     const s = snapshot(['2026-01-10', 'bank', 100], ['2026-01-10', 'broker', 50], ['2026-02-10', 'bank', 110]);
     assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [150, 160, 160]);
 });
 
 // At the end of 2025 the last known balance was October's 100. January's 120 came later.
-test('a past year shows the last balance known then', { todo: 'known bug: a later entry makes it zero' }, () => {
+test('a past year shows the last balance known then', () => {
     const s = snapshot(['2025-10-10', 'bank', 100], ['2026-01-10', 'bank', 120]);
-    assert.deepEqual(inYear(2025, () => plain(s.valueByAccount())), [{ account: 'bank', value: 100 }]);
+    assert.deepEqual(inYear(2025, () => plain(s.valueByAccount())), [{ account: 'bank', value: 100, asOf: '2025-10' }]);
+});
+
+// 100 until it was closed in February with a 0; the broker's 50 is from before the months asked for.
+test('a closed account stops counting; an entry from long ago still does', () => {
+    const s = snapshot(['2026-01-10', 'bank', 100], ['2026-02-10', 'bank', 0], ['2024-05-10', 'broker', 50]);
+    assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [150, 50, 50]);
+    assert.deepEqual(plain(s.valueByAccount()), [{ account: 'broker', value: 50, asOf: '2024-05' }]);
+    assert.deepEqual(plain(s.changeByMonth(2)).map(m => m.change), [-100, 0]);
+});
+
+// Entries after the month being viewed, such as a planned mortgage payoff, don't count yet.
+test('an entry for a later month waits for that month', () => {
+    const s = snapshot(['2026-01-10', 'mortgage', -100], ['2026-06-01', 'mortgage', 0]);
+    assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [-100, -100, -100]);
+    assert.equal(plain(s.valueByAccount())[0].value, -100);
+});
+
+// In March, a balance from December is 3 months old; one from January isn't.
+test('the accounts table says which balances are old', () => {
+    const table = ctx.computeAccountsTable([snapshot(['2026-01-31', 'bank', 1], ['2025-12-31', 'broker', 2], ['2026-03-01', 'house', 9], ['2025-06-30', 'mortgage', -3])], MANIFEST, []);
+    assert.deepEqual(plain(table.nonRetirement).map(r => [r.account, r.oldBalance]),
+        [['house', null], ['mortgage', '2025-06'], ['broker', '2025-12'], ['bank', null]]);
 });
 
 // House 500 - 300 owed = 200. With 100 in the bank and 100 in the IRA: 200 + 100 + 100 = 400.
@@ -103,7 +125,7 @@ test('shares held directly are added to the same shares inside funds', () => {
 });
 
 // 1000 in a fund that is 30% AAA, and 200 of AAA itself: 300 + 200 = 500 AAA. The other 700 must not vanish.
-test('money inside funds adds up', { todo: 'known bug: what the list of holdings does not cover is left out' }, () => {
+test('money inside funds adds up', () => {
     const positions = { retirement: [{ label: 'FUND', value: 1000 }], nonRetirement: [{ label: 'AAA', value: 200 }] };
     const rows = plain(ctx.computeUnderlyingPositions(positions, { FUND: { AAA: 0.3 }, AAA: {} }));
     near(rows.find(r => r.label === 'AAA').value, 500);
@@ -113,4 +135,49 @@ test('money inside funds adds up', { todo: 'known bug: what the list of holdings
 // The year so far counts only its own entries, as amounts spent.
 test('cash spending this year', () => {
     assert.equal(ctx.computeCashSpendingYTD([row('2025-12-31', 'x', -10), row('2026-01-01', 'x', -20), row('2026-03-01', 'x', -5)], '2026'), 25);
+});
+
+test('file order does not matter; the last of two same-day rows wins', () => {
+    const s = snapshot(['2026-02-10', 'bank', 3], ['2026-01-10', 'bank', 1], ['2026-02-10', 'bank', 4]);
+    assert.deepEqual(plain(s.valueByMonth(3)).map(m => m.value), [1, 4, 4]);
+});
+
+test('a past year ends in its own December', () => {
+    const s = snapshot(['2025-10-10', 'bank', 100], ['2026-01-10', 'bank', 120]);
+    assert.deepEqual(inYear(2025, () => plain(s.valueByMonth(2))), [{ month: '2025-11', value: 100 }, { month: '2025-12', value: 100 }]);
+});
+
+// 1000 + 100: the cut-off is 5.5, so B (5) is in other: 595 + 5
+test('the cut-off for naming a company counts the whole portfolio', () => {
+    const p = { retirement: [{ label: 'F', value: 1000 }], nonRetirement: [{ label: 'C', value: 100 }] };
+    const rows = plain(ctx.computeUnderlyingPositions(p, { F: { A: 0.4, B: 0.005 } }));
+    assert.deepEqual(rows.map(r => r.label), ['A', 'C', 'other']);
+    near(rows[2].value, 600);
+});
+
+test('a list of holdings that adds up to more than the fund takes nothing away', () => {
+    const rows = plain(ctx.computeUnderlyingPositions({ retirement: [{ label: 'F', value: 100 }], nonRetirement: [] }, { F: { A: 0.6, B: 0.5 } }));
+    near(rows.reduce((sum, r) => sum + r.value, 0), 110);
+});
+
+test('what the sectors of a fund do not cover is other', () => {
+    const sectors = tech => plain(ctx.computeSectorPositions({ retirement: [{ label: 'F', value: 1000 }], nonRetirement: [] }, { F: { tech } }));
+    assert.deepEqual(sectors(0.4), [{ label: 'other', value: 600 }, { label: 'tech', value: 400 }]);
+    near(sectors(0.99).find(r => r.label === 'other').value, 10);
+});
+
+// Bank 100, a forgotten account 70, and -300 still owed on a house that was sold: the page shows all three, as net worth does.
+test('every balance in net worth is somewhere in the accounts table', () => {
+    const table = plain(ctx.computeAccountsTable([snapshot(['2026-03-01', 'bank', 100], ['2023-05-01', 'forgotten', 70],
+        ['2026-03-01', 'house', 0], ['2026-03-01', 'mortgage', -300])], MANIFEST, []));
+    assert.deepEqual(table.other.map(r => [r.account, r.value, r.oldBalance]), [['forgotten', 70, '2023-05'], ['mortgage', -300, null]]);
+    assert.equal(table.nonRetirementTotal + table.retirementTotal + table.otherTotal, -130);
+    const owned = plain(ctx.computeAccountsTable([snapshot(['2026-03-01', 'house', 500], ['2026-03-01', 'mortgage', -300])], MANIFEST, []));
+    assert.deepEqual(owned.other, []); // the mortgage is already under its house
+});
+
+test('planned payments are not sent to ProjectionLab as history', () => {
+    const raw = { cash: [row('2026-02-01', 'bank', 100)], debt: [row('2040-01-01', 'mortgage', 0)] };
+    assert.equal(plain(ctx.computeProgressHistory(raw, MANIFEST)).length, 1);
+    assert.equal(plain(ctx.computeProgressHistory({ cash: [row('2026-03-31', 'bank', 1)] }, MANIFEST)).length, 1); // this month is
 });

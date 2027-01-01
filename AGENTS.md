@@ -21,7 +21,7 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
   - `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
 - `node test/harness.mjs --help` — use the hosted app by hand on mock data, in situations such as `no-prices` (right after an import), in Chromium or WebKit (Safari's engine). It saves screenshots and a report of what each chart shows. `--check` runs them all. When a bug needed a situation that isn't there, add it to `SCENARIOS`.
 - `just check` — everything above except Docker, before a pull request.
-- `test/js/handWorked.test.mjs` — money calculations against answers worked out by hand. Add a case for every calculation you touch, with the expected number worked out first. Tests marked `todo` are known bugs.
+- `test/js/handWorked.test.mjs` — money calculations against answers worked out by hand. Add a case for every calculation you touch, with the expected number worked out first. Mark a known bug as a `todo` test.
 - `just test-live` — asks the real market data services about public example funds. CI does this weekly and when the fetch scripts change, since offline tests can't notice a service changing its rules.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/private.py` — the private database (`private.db`): files the browser encrypted, which the server can't open. Every save adds a version; nothing is removed. A new data file must be added to `DOCUMENTS` there and to `web/js/importFolder.js`.
@@ -103,7 +103,7 @@ Generated data files (in `web/data/`, not committed):
 
 ### Processing Classes
 
-- **SnapshotData**: Point-in-time account values. Forward-fills missing months.
+- **SnapshotData**: Point-in-time account values. Every account keeps its last balance until a newer entry, so closing one takes a last entry of 0. The accounts table says `last entry YYYY-MM` once a balance is 3 months old.
 - **EventData**: Transaction/event records. Aggregates by month.
 
 Both provide:
@@ -134,7 +134,6 @@ Both provide:
 - **computeBudgetTaxes(data, grossIncome)**: `expected_rate × grossIncome`
 - **computeCashSpendingYTD(cashSpendingRows, year)**: Sums absolute spending values for a given calendar year from cash_spending.csv.
 - **getAccountsWithMetadata(sources, manifest, currentMonthOnly, months)**: Returns accounts with manifest metadata applied and debts netted against linked assets.
-- **forwardFill(data)**: Fills missing months with last known value
 - **rollingAverage(values, window)**: Calculates trailing rolling average
 - **rollingAverageCentered(values, window)**: Calculates centered rolling average
 
@@ -248,7 +247,7 @@ Semantic mapping keys:
 
 ## Edge Cases
 
-**Missing months in data**: Forward-fill handles this (SnapshotData)
+**Missing months in data**: each account keeps its last balance (SnapshotData), also when only some accounts were updated
 **Debt application**: Manifest's `debt_applies_to` links debt to assets
 **Primary residence**: Takes precedence in categorization over property type
 **Year boundaries**: Rolling avg may have nulls for first N-1 values

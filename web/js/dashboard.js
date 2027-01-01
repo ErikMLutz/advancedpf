@@ -245,30 +245,20 @@ document.addEventListener('alpine:init', () => {
                 }
 
                 const minDate = new Date(Math.min(...allDates));
-                const maxDate = new Date(Math.max(...allDates));
 
-                // Calculate months between min and max
-                const monthsDiff = (maxDate.getFullYear() - minDate.getFullYear()) * 12 +
-                                  (maxDate.getMonth() - minDate.getMonth()) + 1;
+                // From the oldest entry to the month being viewed
+                const viewed = getReferenceDate();
+                const monthsDiff = Math.max(1, (viewed.getFullYear() - minDate.getFullYear()) * 12 + viewed.getMonth() - minDate.getMonth() + 1);
 
                 // Get data for all months in the actual range
                 const monthSkeleton = createMonthSkeleton(monthsDiff);
-                const monthValues = monthSkeleton.map(month => {
+                const bySource = sources.map(source => new Map(source.valueByMonth(monthsDiff).map(d => [d.month, d.value])));
+                const monthValues = monthSkeleton.map((month) => {
                     let total = 0;
-                    sources.forEach(source => {
-                        const monthData = source.valueByMonth(monthsDiff);
-                        const dataPoint = monthData.find(d => d.month === month);
-                        if (dataPoint) {
-                            if (!isFinite(dataPoint.value)) {
-                                console.warn(`[net worth] non-finite value in source "${source.sourceName}" for ${month}`);
-                            }
-                            total += dataPoint.value;
-                        }
-                    });
+                    bySource.forEach(months => { total += months.get(month); });
                     if (!isFinite(total)) {
                         // Names of the sources only: the console is no place for real balances.
-                        const broken = sources.filter(source =>
-                            !isFinite(source.valueByMonth(monthsDiff).find(d => d.month === month)?.value ?? 0));
+                        const broken = sources.filter((_, n) => !isFinite(bySource[n].get(month)));
                         console.error(`[net worth] total for ${month} is not a number, because of:`, broken.map(b => b.sourceName).join(', '));
                     }
                     return { month, value: total };
@@ -1137,8 +1127,8 @@ document.addEventListener('alpine:init', () => {
             const today = new Date();
             const rows = (source || []).filter(r => r.account === accountName && r.date <= today);
             if (!rows.length) return 0;
-            rows.sort((a, b) => b.date - a.date);
-            return rows[0].value;
+            // Of two entries on the same day the last one counts, as everywhere else
+            return rows.reduce((last, row) => (row.date >= last.date ? row : last)).value;
         },
 
         plBuildToday() {
