@@ -24,10 +24,10 @@ jobs:
       - name: The libraries in web/vendor/ are the ones in package.json
         run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/update-libraries.mjs --check
       - name: Install Python test tools
-        run: pip install pytest pyyaml 'cryptography>=48'
+        run: pip install pytest -r server/requirements.txt
       - name: JavaScript tests (mock data generator, dashboard data processing)
         run: node --test 'test/js/*.test.mjs'
-      - name: Python tests (database, web server, market data job, dev server, repo guard)
+      - name: Python tests (databases, web server, write-only MCP, market data job, dev server, repo guard)
         run: python -m pytest -q test/py
 
   browser:
@@ -37,6 +37,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Install Playwright and Chromium
         run: |
           npm install --no-save playwright@1
@@ -49,6 +52,8 @@ jobs:
         run: node test/e2e/passkey.mjs
         env:
           SCREENSHOT_DIR: screenshots
+      - name: Install what the write-only MCP needs
+        run: pip install -r server/requirements.txt
       - name: Encrypted data, unlocked with a passkey
         run: node test/e2e/vault.mjs
         env:

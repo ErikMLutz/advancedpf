@@ -1,4 +1,5 @@
-# AdvancedPF web app: the dashboard and its server. Holds no data; the databases are mounted at /db.
+# AdvancedPF web app: the dashboard and its server. Holds no data; the databases are mounted at /db and /inbox.
+# The same image runs the web server (serve) and the write-only MCP (mcp).
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/server
@@ -12,7 +13,7 @@ COPY scripts/fetch-prices.py scripts/fetch-position-info.py scripts/fetch-positi
 COPY web web
 
 RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin app \
-    && install -d -o app -g app -m 700 /db
+    && install -d -o app -g app -m 700 /db /inbox
 USER app
 
 EXPOSE 8000

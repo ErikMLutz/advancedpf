@@ -1,1 +1,1 @@
-"""AdvancedPF server: database, CSV import/export and (later) the web API and write-only MCP."""
+"""AdvancedPF server: web server, encrypted storage, market data and the write-only MCP."""

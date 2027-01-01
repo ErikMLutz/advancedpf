@@ -1,7 +1,9 @@
 """Command line: python -m advancedpf_server <command> ...
 
   serve        --db FILE (--require-group GROUP | --no-sign-in)     run the web server
-               [--host HOST] [--port PORT] [--refresh-hours N] [--mock]
+               [--host HOST] [--port PORT] [--refresh-hours N] [--inbox-db FILE] [--mock]
+  mcp          --inbox-db FILE --token-file FILE                    run the write-only MCP
+               [--host HOST] [--port PORT] [--largest-amount N]
   stats        --db FILE                                            how much is stored
   refresh      --market-db FILE                                     fetch market data once
   market-data  --market-db FILE --from FOLDER                       load market data files (mock data)
@@ -21,7 +23,7 @@ def _serve(args):
     market_db = args.market_db or os.path.join(os.path.dirname(os.path.abspath(args.db)), 'market.db')
     market.connect(market_db).close()  # made here, so the two threads that use it don't both try
     wake = refresh.start_daily(market_db, args.refresh_hours) if args.refresh_hours and not args.mock else None
-    store = web.Store(args.db, market_db, mock=args.mock, on_new_tickers=wake)
+    store = web.Store(args.db, market_db, mock=args.mock, on_new_tickers=wake, inbox_path=args.inbox_db)
     server = web.make_server(args.host, args.port, store, args.web_dir, args.require_group)
 
     def stop(*_):
@@ -37,6 +39,12 @@ def _serve(args):
     finally:
         server.server_close()
         store.close()
+    return 0
+
+
+def _mcp(args):
+    from . import mcp_server  # its libraries are only needed here
+    mcp_server.serve(args.inbox_db, args.token_file, args.host, args.port, args.largest_amount)
     return 0
 
 
@@ -78,11 +86,19 @@ def main(argv=None):
     p.add_argument('--port', type=int, default=8000)
     p.add_argument('--web-dir', default=web.WEB_DIR)
     p.add_argument('--refresh-hours', type=float, default=0, help='fetch market data this often; 0 = never')
+    p.add_argument('--inbox-db', help='where the write-only MCP puts new entries; without it there are none')
     p.add_argument('--mock', action='store_true', help='the data is fictional: say so, and never look up its tickers')
     # No default on purpose: running without the check has to be asked for.
     gate = p.add_mutually_exclusive_group(required=True)
     gate.add_argument('--require-group', help='refuse requests whose Remote-Groups header lacks this group')
     gate.add_argument('--no-sign-in', action='store_true', help='for local use on mock data')
+    p = sub.add_parser('mcp')
+    p.set_defaults(run=_mcp)
+    p.add_argument('--inbox-db', required=True)
+    p.add_argument('--token-file', required=True, help='what Claude must send as "Authorization: Bearer ..."')
+    p.add_argument('--host', default='127.0.0.1')
+    p.add_argument('--port', type=int, default=8001)
+    p.add_argument('--largest-amount', type=int, default=25000, help='refuse a payment above this many dollars')
     p = sub.add_parser('stats')
     p.set_defaults(run=_stats)
     p.add_argument('--db', required=True)
