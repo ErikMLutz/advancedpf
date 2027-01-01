@@ -133,11 +133,13 @@ document.addEventListener('alpine:init', () => {
             await this.reload(this.selectedYear);
         },
 
-        /** Wait until x-show has revealed or hidden the sections: a chart drawn in a hidden one has no size, and can stay blank. */
+        /** Wait until the budget section is shown or hidden as it should be: a chart drawn in a hidden one has no size, and can stay blank. */
         async sectionsShown() {
             await this.$nextTick();
-            // Alpine reveals on a timer that can fire after $nextTick; a timer set now comes after it
-            await new Promise(resolve => setTimeout(resolve));
+            // Alpine hides at once, but reveals on a timer that can fire after $nextTick. Look, rather than count on an order.
+            const section = document.getElementById('budget-section');
+            const ready = () => (section.offsetHeight > 0) === (!this.hasError && !!this.budgetYear);
+            for (let i = 0; i < 100 && !ready(); i++) await new Promise(resolve => setTimeout(resolve, 10));
         },
 
         async reload(year) {
