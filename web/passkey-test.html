@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <!-- No outside code, and no way to send anything anywhere else. connect-src is for the theme file. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>passkey test</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--background); color: var(--text); font: 300 16px/1.5 system-ui, sans-serif; }
+        main { max-width: 620px; margin: 0 auto; padding: 32px 16px 64px; }
+        h1 { font-size: 28px; font-weight: 300; margin: 0 0 4px; }
+        h2 { font-size: 18px; font-weight: 400; margin: 0 0 4px; }
+        p { margin: 0 0 12px; }
+        .subtle { color: var(--textSubtle); }
+        section { background: var(--backgroundAlt); border-radius: 12px; padding: 20px; margin-top: 16px; }
+        button { font: inherit; font-weight: 400; min-height: 44px; padding: 8px 20px; border: 0; border-radius: 8px; background: var(--accent); color: var(--background); cursor: pointer; }
+        button:disabled { opacity: 0.5; cursor: default; }
+        ul { list-style: none; margin: 12px 0 0; padding: 0; }
+        li { padding-left: 26px; position: relative; overflow-wrap: anywhere; }
+        li::before { position: absolute; left: 0; content: '·'; }
+        li.pass::before { content: '✓'; color: var(--accent); }
+        li.fail::before { content: '✗'; color: var(--chartAlarm); }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        td { padding: 4px 0; } td:last-child { text-align: right; }
+        #code { font: 400 32px/1.4 ui-monospace, monospace; letter-spacing: 2px; }
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; margin: 0 0 12px; }
+    </style>
+    <script src="js/themes.js"></script>
+    <script src="js/vault.js"></script>
+    <script src="js/passkey.js"></script>
+    <script defer src="js/passkeyTest.js"></script>
+</head>
+<body>
+<main>
+    <h1>passkey test</h1>
+    <p class="subtle">checks that a passkey can lock and unlock data on this device. made-up data only, and nothing leaves this page.</p>
+
+    <section>
+        <h2>this browser</h2>
+        <ul id="browser-results"></ul>
+    </section>
+
+    <section>
+        <h2>1. save a test passkey</h2>
+        <p class="subtle">when asked where to save it, pick 1password. on your second device, skip this and go to step 2.</p>
+        <button id="save">save test passkey</button>
+        <ul id="save-results"></ul>
+    </section>
+
+    <section>
+        <h2>2. unlock</h2>
+        <p class="subtle">pick the test passkey from 1password.</p>
+        <button id="unlock">unlock</button>
+        <ul id="unlock-results"></ul>
+        <div id="unlocked" hidden>
+            <table id="rows"></table>
+            <p class="subtle" style="margin: 16px 0 0">check code. it must be the same on every device:</p>
+            <div id="code"></div>
+        </div>
+    </section>
+
+    <section>
+        <h2>3. results</h2>
+        <p class="subtle">copy these to claude from each device. they hold no secrets. then delete the test passkey from 1password.</p>
+        <pre id="report"></pre>
+        <button id="copy">copy results</button>
+    </section>
+</main>
+</body>
+</html>
