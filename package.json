@@ -2,5 +2,16 @@
   "name": "advancedpf-web",
   "version": "1.0.0",
   "description": "Finance Dashboard Web Application",
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "@alpinejs/focus": "3.17.6",
+    "alpinejs": "3.17.6",
+    "chart.js": "4.4.1",
+    "chartjs-chart-sankey": "0.14.0",
+    "chartjs-chart-treemap": "3.1.0",
+    "chartjs-plugin-datalabels": "2.2.0",
+    "js-yaml": "4.1.0",
+    "papaparse": "5.4.1",
+    "tailwindcss": "3.4.19"
+  }
 }

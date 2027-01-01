@@ -110,9 +110,9 @@ year,account,amount
 
 ## Architecture
 
-**Stack:** Alpine.js · Chart.js · Papa Parse · html2canvas + jsPDF
+**Stack:** Alpine.js · Chart.js · Papa Parse · Tailwind CSS
 
-**No build process** — all dependencies loaded via CDN.
+**No build process** — libraries are copies in `web/vendor/`, updated with `just libraries`. The page loads nothing from other sites.
 
 ```
 Data Flow: CSV/YAML → dataLoader → dataProcessing → charts → display

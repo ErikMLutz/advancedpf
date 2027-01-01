@@ -225,17 +225,16 @@ document.addEventListener('alpine:init', () => {
                         const dataPoint = monthData.find(d => d.month === month);
                         if (dataPoint) {
                             if (!isFinite(dataPoint.value)) {
-                                console.warn(`[net worth] non-finite value in source "${source.sourceName}" for ${month}:`, dataPoint.value, dataPoint);
+                                console.warn(`[net worth] non-finite value in source "${source.sourceName}" for ${month}`);
                             }
                             total += dataPoint.value;
                         }
                     });
                     if (!isFinite(total)) {
-                        console.error(`[net worth] NaN/Infinity total for ${month} — per-source breakdown:`);
-                        sources.forEach(source => {
-                            const dp = source.valueByMonth(monthsDiff).find(d => d.month === month);
-                            console.error(`  ${source.sourceName}:`, dp?.value, dp);
-                        });
+                        // Names of the sources only: the console is no place for real balances.
+                        const broken = sources.filter(source =>
+                            !isFinite(source.valueByMonth(monthsDiff).find(d => d.month === month)?.value ?? 0));
+                        console.error(`[net worth] total for ${month} is not a number, because of:`, broken.map(b => b.sourceName).join(', '));
                     }
                     return { month, value: total };
                 });

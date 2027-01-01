@@ -5,32 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AdvancedPF - Personal Finance Dashboard</title>
 
-    <!-- Tailwind CSS CDN (shows console warning in dev - safe to ignore for local use) -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Once the data is loaded, this page can read all of it. So it runs no code from other sites and can
+         only talk to its own server. 'unsafe-eval' is for Alpine, which evaluates the attributes below. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 
-    <!-- Alpine.js Plugins (must load before Alpine.js) -->
-    <script defer src="https://cdn.jsdelivr.net/npm/@alpinejs/focus@3.x.x/dist/cdn.min.js"></script>
-
-    <!-- Alpine.js -->
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-
-    <!-- Chart.js Datalabels Plugin (for pie chart labels) -->
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-
-    <!-- Chart.js Treemap Plugin (for positions charts) -->
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3/dist/chartjs-chart-treemap.min.js"></script>
-
-    <!-- Chart.js Sankey Plugin (for budget charts) -->
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-sankey@0.14.0/dist/chartjs-chart-sankey.min.js"></script>
-
-    <!-- Papa Parse (CSV parsing) -->
-    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-
-    <!-- js-yaml (YAML parsing for manifest) -->
-    <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
+    <!-- Libraries: copies in web/vendor/, made by scripts/update-libraries.mjs. Add none from a CDN. -->
+    <link rel="stylesheet" href="vendor/tailwind.css">
+    <script defer src="vendor/alpine-focus.js"></script> <!-- must load before Alpine -->
+    <script defer src="vendor/alpine.js"></script>
+    <script src="vendor/chart.js"></script>
+    <script src="vendor/chart-datalabels.js"></script> <!-- pie chart labels -->
+    <script src="vendor/chart-treemap.js"></script> <!-- positions charts -->
+    <script src="vendor/chart-sankey.js"></script> <!-- budget charts -->
+    <script src="vendor/papaparse.js"></script>
+    <script src="vendor/js-yaml.js"></script>
 
     <!-- Configuration and Data -->
     <script src="js/config.js"></script>
@@ -58,6 +46,7 @@
 
     <!-- Dashboard component -->
     <script src="js/dashboard.js"></script>
+    <script src="js/print.js"></script>
 </head>
 <body>
     <!-- Alpine.js App -->
@@ -1377,56 +1366,6 @@
             </div>
         </div>
     </div>
-
-    <!-- Prepare charts for print, then restore for screen -->
-    <script>
-        window.addEventListener('beforeprint', () => {
-            if (typeof Chart !== 'undefined') {
-                // Recreate asset allocation chart in print mode (all labels visible)
-                if (window._assetAllocationArgs) {
-                    const { canvasId, data, classified } = window._assetAllocationArgs;
-                    createAssetAllocationChart(canvasId, data, classified, true);
-                }
-                // Render positions "all" view so all five charts are present regardless
-                // of which tab is active — must happen before stop()/update() below.
-                // Alpine's x-show keeps positions-all-view as display:none until we
-                // force it visible; Chart.js needs real dimensions to render.
-                if (window._positionsArgs) {
-                    const allView = document.querySelector('.positions-all-view');
-                    if (allView) {
-                        allView.style.display = 'block';
-                        void allView.offsetHeight; // force reflow so canvases get dimensions
-                    }
-                    const { data, classified, positionInfo, underlyingData, sectorData } = window._positionsArgs;
-                    createPositionsChart(data, classified, positionInfo, underlyingData, sectorData, 'all');
-                }
-                Object.values(Chart.instances).forEach(chart => {
-                    // stop() cancels the in-flight requestAnimationFrame so it can't
-                    // overdraw the canvas after we render. update('none') then draws
-                    // the final state synchronously.
-                    chart.stop();
-                    chart.update('none');
-                });
-            }
-        });
-        window.addEventListener('afterprint', () => {
-            if (typeof Chart !== 'undefined') {
-                // Restore asset allocation chart to screen mode (threshold-based labels)
-                if (window._assetAllocationArgs) {
-                    const { canvasId, data, classified } = window._assetAllocationArgs;
-                    createAssetAllocationChart(canvasId, data, classified, false);
-                }
-                // Restore positions to the active tab view and hand display back to Alpine
-                if (window._positionsArgs) {
-                    const { data, classified, positionInfo, underlyingData, sectorData, view } = window._positionsArgs;
-                    const allView = document.querySelector('.positions-all-view');
-                    if (allView) allView.style.display = view === 'all' ? '' : 'none';
-                    createPositionsChart(data, classified, positionInfo, underlyingData, sectorData, view);
-                }
-                Object.values(Chart.instances).forEach(chart => chart.resize());
-            }
-        });
-    </script>
 
 
     <!-- Alpine.js x-cloak style -->
