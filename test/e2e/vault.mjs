@@ -72,6 +72,7 @@ async function run(browser) {
     await click('continue');
 
     // Import: a folder with a mistake saves nothing and quotes nothing.
+    await page.getByText('pick your data folder').waitFor(); // a folder picked before this step is ignored
     await page.locator('#import-folder').setInputFiles(broken);
     await page.getByText('cash.csv: line 2 has a value that is not a number').waitFor();
     assert.doesNotMatch(await alertText(page), /mock|oops/);
