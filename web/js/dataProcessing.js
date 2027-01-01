@@ -33,6 +33,23 @@ function getReferenceDate() {
 }
 
 /**
+ * Helper: the latest value of each (account, position) as of the year being viewed. Later snapshots
+ * are ignored, so a past year shows what was held then.
+ * @param {Array} rawPositions - Raw positions CSV rows ({date, account, position, value})
+ * @returns {Array<{account, position, value}>} Positions with a value above zero
+ */
+function latestPositions(rawPositions) {
+    const month = formatMonth(getReferenceDate());
+    const latest = new Map();
+    for (const row of rawPositions || []) {
+        if (formatMonth(row.date) > month) continue;
+        const key = `${row.account}|||${row.position}`;
+        if (!latest.has(key) || row.date >= latest.get(key).date) latest.set(key, row);
+    }
+    return [...latest.values()].filter(row => row.value > 0);
+}
+
+/**
  * Helper: Create skeleton of months
  * @param {number} months - Number of months to generate
  * @returns {Array<string>} Array of month strings in YYYY-MM format
@@ -462,6 +479,23 @@ function categorizeAccount(account) {
 }
 
 /**
+ * Tax treatment of an account. A retirement account with no tax_treatment in the manifest is worked
+ * out from its name (like the budget's savings), and is pre-tax unless the name says roth or hsa.
+ * @param {Object} meta - Manifest row
+ * @returns {string} e.g. 'traditional 401(k)'; 'taxable' for accounts that aren't for retirement
+ */
+function taxTreatmentOf(meta) {
+    if (meta.tax_treatment) return meta.tax_treatment;
+    if (meta.retirement !== true) return 'taxable';
+    const parts = meta.account.toLowerCase().split('/');
+    if (parts.includes('hsa')) return 'hsa';
+    const kind = parts.includes('roth') ? 'roth' : 'traditional';
+    if (parts.includes('401k')) return `${kind} 401(k)`;
+    if (parts.includes('ira')) return `${kind} ira`;
+    return kind === 'roth' ? 'roth' : 'tax-deferred';
+}
+
+/**
  * Compute planned savings by category from budget.yaml savings entries.
  * Uses the already-loaded manifest to categorize each account.
  * @param {Array} savingsEntries - Array of { account, value } from budget.yaml
@@ -872,20 +906,10 @@ function computeSavingsAllocation(savingsRows, manifest) {
  *   Sub-rows (isSubRow=true): { account, value, netValue, category, debtRows: [], isSubRow: true }
  */
 function computePositionsByAccount(rawPositions) {
-    if (!rawPositions || rawPositions.length === 0) return {};
-
-    const grouped = groupBy(rawPositions, r => `${r.account}|||${r.position}`);
     const latestByAccountPosition = {};
-
-    for (const [key, rows] of grouped) {
-        const sepIdx = key.indexOf('|||');
-        const account = key.substring(0, sepIdx);
-        const position = key.substring(sepIdx + 3);
-        const sorted = [...rows].sort((a, b) => a.date - b.date);
-        const latest = sorted[sorted.length - 1];
-        if (!latest || latest.value <= 0) continue;
+    for (const { account, position, value } of latestPositions(rawPositions)) {
         if (!latestByAccountPosition[account]) latestByAccountPosition[account] = {};
-        latestByAccountPosition[account][position] = latest.value;
+        latestByAccountPosition[account][position] = value;
     }
 
     const result = {};
@@ -937,7 +961,7 @@ function computeAccountsTable(sources, manifest, rawPositions) {
             investment_property: isInvestmentProperty(meta, undefined)
         });
 
-        const taxTreatment = meta.tax_treatment || 'taxable';
+        const taxTreatment = taxTreatmentOf(meta);
         const positions = positionsByAccount[meta.account] || [];
         const row = { account: meta.account, title: meta.title || meta.account, value, netValue, category, taxTreatment, debtRows, positions };
         if (meta.retirement === true) {
@@ -986,12 +1010,12 @@ function computeRetirementTaxAllocation(sources, manifest) {
     // Filter to retirement accounts only (exclude debt)
     const retirementAccounts = manifest.filter(meta => meta.retirement === true && meta.type !== 'debt');
 
-    // Group by tax_treatment (default: 'taxable')
+    // Group by tax treatment
     const byTreatment = {};
     retirementAccounts.forEach(meta => {
         const value = accountValues[meta.account] || 0;
         if (value === 0) return;
-        const treatment = meta.tax_treatment || 'taxable';
+        const treatment = taxTreatmentOf(meta);
         byTreatment[treatment] = (byTreatment[treatment] || 0) + value;
     });
 
@@ -1280,37 +1304,22 @@ function computeRetirementGrowth(sources, manifest, savingsRows) {
 
 /**
  * Compute latest positions data split by retirement vs non-retirement.
- * Forward-fills per (account, position): the last known value is treated as current.
+ * Forward-fills per (account, position): the last known value as of the viewed year is used.
  * @param {Array} rawPositions - Raw positions CSV rows ({date, account, position, value})
  * @param {Array} manifest - Manifest data with account metadata
  * @returns {{ retirement: Array<{label, value}>, nonRetirement: Array<{label, value}> }}
  */
 function computePositionsData(rawPositions, manifest) {
-    if (!rawPositions || rawPositions.length === 0) {
-        return { retirement: [], nonRetirement: [] };
-    }
-
     const manifestMap = Object.fromEntries(manifest.map(m => [m.account, m]));
 
-    // Group by account+position; take the latest snapshot per series (forward-fill)
-    const grouped = groupBy(rawPositions, r => `${r.account}|||${r.position}`);
     const retirementMap = {};
     const nonRetirementMap = {};
 
-    for (const [key, rows] of grouped) {
-        const sepIdx = key.indexOf('|||');
-        const account = key.substring(0, sepIdx);
-        const position = key.substring(sepIdx + 3);
-
-        // Latest row = forward-filled current value
-        const sorted = [...rows].sort((a, b) => a.date - b.date);
-        const latest = sorted[sorted.length - 1];
-        if (!latest || latest.value <= 0) continue;
-
+    for (const { account, position, value } of latestPositions(rawPositions)) {
         const meta = manifestMap[account];
         const isRetirement = meta?.retirement ?? false;
         const target = isRetirement ? retirementMap : nonRetirementMap;
-        target[position] = (target[position] || 0) + latest.value;
+        target[position] = (target[position] || 0) + value;
     }
 
     const toArray = (map) => Object.entries(map)

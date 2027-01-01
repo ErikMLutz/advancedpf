@@ -15,14 +15,6 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
         window.savingsChart.destroy();
     }
 
-    const chartColors = [
-        classified.chart1,
-        classified.chart2,
-        classified.chart3,
-        classified.chart4,
-        classified.chart5
-    ];
-
     // Projected years (budget config). Accepts a single object or an array; each year is
     // indexed into data.years, and years not on the axis are ignored.
     const projections = (Array.isArray(projectedSavings) ? projectedSavings : projectedSavings ? [projectedSavings] : [])
@@ -48,9 +40,10 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
         ...data.datasets.map(ds => ds.category),
         ...projections.flatMap(p => Object.keys(p.by_category))
     ].filter((cat, i, arr) => arr.indexOf(cat) === i);
+    const colors = distinctChartColors(classified, allCategories.length);
 
     const datasets = allCategories.flatMap((category, i) => {
-        const color = chartColors[i % chartColors.length];
+        const color = colors[i];
         const ds = data.datasets.find(d => d.category === category);
         const values = ds ? ds.data : data.years.map(() => 0);
         const base = {
@@ -114,7 +107,7 @@ function createSavingsChart(canvasId, data, classified, savingsRates = [], proje
             });
             if (!projData.some(v => v !== null)) return;
 
-            const color = chartColors[i % chartColors.length];
+            const color = colors[i];
             datasets.push({
                 label: category + ' (planned)',
                 data: projData,

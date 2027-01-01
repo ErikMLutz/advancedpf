@@ -16,7 +16,8 @@ Agents work on fictional data only. Never read `data/`, never run `load-real-dat
 
 - `just serve-mock` — generate mock data into `mock-data/` and serve the dashboard on it (http://127.0.0.1:8000/). The server adds an `X-AdvancedPF-Data: mock` header.
 - `just test` — JavaScript tests (`node --test`) and Python tests (`pytest`), all on mock data.
-- `just test-browser` — opens the dashboard on mock data in Chromium and saves screenshots (needs Playwright). CI runs this and keeps the screenshots as an artifact.
+- `just test-browser` — clicks through the dashboard on mock data in Chromium (years, positions views, settings, themes), on a desktop and a phone-sized screen, and saves a screenshot of every step to `screenshots/` (needs Playwright). Look at the screenshots after a visual change: the test catches blank charts and things off the side of the screen, not ugly ones. When you add a control or chart, add it to `test/e2e/dashboard.mjs`. CI runs it against the dev server and the container, and keeps the screenshots as artifacts.
+  - In a cloud session where the CDNs are blocked, run `LIBRARIES=npm node test/e2e/dashboard.mjs`. `SCREENS=phone` runs one screen; `TODAY=2027-01-01` pretends it is another day.
 - `scripts/generate-mock-data.mjs` is deterministic (`--seed`, `--today`) and refuses to write into `data/`. When the data format changes, update it and its tests in the same change.
 - `server/advancedpf_server/` — the database layer: `schema.sql`, the one-time CSV import (`python -m advancedpf_server import`), and an export back to the same file formats. Its output never prints amounts or account names.
 - `server/advancedpf_server/web.py` — the hosted app's web server: serves `web/`, and builds `/realdata/*` and `/data/*.json` from the database. `just serve-mock-db` runs it on mock data. A new data file must be added to `files.py` (`CSV_FILES` or `GENERATED_FILES`) or the server won't serve it. Logs must never contain amounts, account names or tickers.
@@ -71,7 +72,7 @@ Data Flow: CSV → dataLoader → dataProcessing → charts → display
 - **manifest.yaml**: Account metadata — YAML dict of accounts. Each key is an account name (matching `account` column in CSVs). Fields:
   - `type` — account type string, e.g. `cash`, `securities`, `property`, `debt`
   - `retirement` — boolean; marks account as a retirement account
-  - `tax_treatment` — tax treatment for retirement accounts; known values: `roth ira`, `roth 401(k)`, `traditional ira`, `hsa`; defaults to `taxable` if omitted
+  - `tax_treatment` — tax treatment for retirement accounts; known values: `roth ira`, `roth 401(k)`, `traditional ira`, `hsa`; if omitted, worked out from the account name (`/401k`, `/roth/ira`, `/hsa`), pre-tax unless it says roth or hsa; see `taxTreatmentOf()`
   - `debt_applies_to` — for `type: debt` accounts, the name of the asset account this debt is linked to (used for netting)
   - `title` — optional display name override; falls back to the account key if absent
   - `primary_residence_since` — YYYY-MM-DD date when the property became a primary residence (inclusive)
@@ -103,8 +104,8 @@ Both provide:
 
 ### Key Functions
 
-- **computePositionsData(rawPositions, manifest)**: Latest forward-filled value per (account, position); splits into `{ retirement, nonRetirement }` arrays of `{ label, value }` sorted by value descending.
-- **computePositionsByAccount(rawPositions)**: Latest forward-filled value per (account, position) keyed by account.
+- **computePositionsData(rawPositions, manifest)**: Latest forward-filled value per (account, position) as of the viewed year; splits into `{ retirement, nonRetirement }` arrays of `{ label, value }` sorted by value descending.
+- **computePositionsByAccount(rawPositions)**: Same, keyed by account.
 - **computeValueOverLast12Months(sources)**: Combines sources, YoY comparison, 6-month rolling avg
 - **computeSavingsAllocation(rows, manifest)**: Splits positive (savings) from negative (withdrawals) rows *before* aggregation. Returns `{ years, datasets, withdrawals }`.
 - **computeAssetAllocation(sources, manifest)**: Asset breakdown by category for current month
@@ -115,6 +116,7 @@ Both provide:
 - **computeUnderlyingPositions(positionsData, positionHoldings)**: Expands positions into their underlying fund constituents using `position_holdings.json`.
 - **computeSectorPositions(positionsData, positionSectors)**: Aggregates position values by sector using `position_sectors.json`.
 - **computeProgressHistory(rawData, manifest)**: Monthly aggregate snapshots for the ProjectionLab API integration.
+- **distinctChartColors(classified, count)** (themes.js): A different color per series when a chart may have more than five.
 - **categorizeAccount(account)**: Maps an account object `{type, retirement, primary_residence, investment_property}` → category string (e.g. `'retirement securities'`)
 - **computeBudgetSavings(entries)**: Categorizes budget savings by account path → tax-treatment label
 - **computeBudgetSpending(data)**: Normalizes baseline dict + discretionary array into `{ total, sections }`

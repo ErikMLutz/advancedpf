@@ -61,7 +61,8 @@ function createRetirementTaxAllocationChart(canvasId, data, classified) {
                         weight: 400
                     },
                     formatter: function(value, context) {
-                        const label = context.chart.data.labels[context.dataIndex];
+                        const name = context.chart.data.labels[context.dataIndex];
+                        const label = context.chart.width < NARROW_CHART && name.length > 10 ? name.replace(' ', '\n') : name;
                         const proportion = proportions[context.dataIndex];
                         return `${label}\n$${fmtK(value, 0)}k\n${(proportion * 100).toFixed(0)}%`;
                     },

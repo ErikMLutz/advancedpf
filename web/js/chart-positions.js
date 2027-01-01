@@ -63,12 +63,13 @@ function createPositionsChart(data, classified, positionInfo, underlyingData, se
                     borderWidth: 2,
                     labels: {
                         display: true,
+                        overflow: 'fit',
                         color(ctx) {
                             if (ctx.type !== 'data') return classified.background;
                             const bg = chartColors[ctx.dataIndex % chartColors.length];
                             return contrastColor(bg);
                         },
-                        font: { size: 11, weight: 500 },
+                        font: { size: 11, weight: 500 }, // overflow 'fit' shrinks it for small boxes
                         formatter(ctx) {
                             if (ctx.type !== 'data') return '';
                             const item = ctx.raw?._data;
